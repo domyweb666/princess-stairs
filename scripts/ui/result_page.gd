@@ -1,0 +1,251 @@
+extends "res://scripts/ui/pixel_page.gd"
+## 結算頁。平常版：公主坐在地上冒星星，告訴你離紀錄還差幾樓。破紀錄版：金色大字、公主跳起來、灑紙片。
+## 下半部是這局拿到的成就；沒有的話放「下一個成就」的進度。
+## 動畫走完大約 2 秒，點畫面任何地方可以直接跳到最後；按鈕 0.4 秒後就能按。
+
+signal cue(sound: String)        # 該播哪個音效（main.gd 接去播）
+
+const LOCK := 0.4                # 剛跳出來這段時間不收按鈕：死掉時手指還按在畫面上
+const COUNT_FROM := 0.3
+const COUNT_TO := 1.0            # 樓層數字從 0 跑到定位
+const CARDS_FROM := 1.2
+const CARD_EVERY := 0.4          # 成就一張一張跳出來
+const CARD_H := 99.0
+const CARD_GAP := 9.0
+const SPOTLIGHT := 1.5            # 一次拿很多個時，每個成就輪流亮幾秒
+const AD_TOP := 12.0              # 橫幅離安全區上緣多遠
+const AD_GAP := 36.0             # 橫幅離標題多遠
+const BODY := 927.0              # 標題上緣到「再玩一次」上緣最少要多高（兩張成就卡＋18 px 空隙）
+const CONFETTI := [Color("ffcd75"), Color("ef7d57"), Color("41a6f6"), Color("f4f4f4"), Color("73eff7")]
+
+var run := {}                    # Achievements.finish() 的結果
+var store: RefCounted
+var cause := ""
+var hero := {}
+var ad_h := 0.0                  # 最上面留給橫幅廣告的高度，0 是沒有
+var ground: Texture2D            # 城堡圖集，草地平台在左上角
+var _cards_seen := 0
+var _counted := false
+var _tick_shown := -1
+
+
+func setup_art(atlas: Texture2D) -> void:
+	for n in ["bounce_0", "idle_0", "dying_1", "dying_2"]:
+		hero[n] = load("res://assets/player/%s.png" % n)
+	ground = atlas
+
+
+func show_run(result: Dictionary, save: RefCounted, death_text: String, banner_h: float = 0.0) -> void:
+	run = result
+	ad_h = banner_h
+	store = save
+	cause = death_text
+	_cards_seen = 0
+	_counted = false
+	_tick_shown = -1
+	open()
+
+
+## 長螢幕多出來的高度
+func _spare() -> float:
+	return maxf(0.0, size.y - safe_top - 1184.0)
+
+
+## 兩顆按鈕的底。有沒有廣告都在同一個位置，手指才不會按錯
+func _foot() -> float:
+	return size.y - 48.0 - _spare() * 0.3
+
+
+func banner_top() -> float:
+	return safe_top + AD_TOP
+
+
+## 標題上緣。有橫幅就往下讓
+func _head() -> float:
+	var y := safe_top + 48.0 + _spare() * 0.3
+	if ad_h > 0.0:
+		y = maxf(y, banner_top() + ad_h + AD_GAP)
+	return _snap(y)
+
+
+## 放了這麼高的橫幅，下面的東西還擠得下嗎（1280 高的短螢幕擠不下）
+func fits_banner(h: float) -> bool:
+	return banner_top() + h + AD_GAP + BODY <= _foot() - 198.0
+
+
+func is_settled() -> bool:
+	return t >= CARDS_FROM + CARD_EVERY * maxi(run.got.size(), 1)
+
+
+## 回傳按到的按鈕；不是按鈕就把動畫跳到最後
+func tap(at: Vector2) -> String:
+	if t < LOCK:
+		return ""
+	var key := button_at(at)
+	if key == "" and not is_settled():
+		t = CARDS_FROM + CARD_EVERY * maxi(run.got.size(), 1)
+	return key
+
+
+func _process(delta: float) -> void:
+	if not visible:
+		return
+	t += minf(delta, 1.0 / 30.0)
+	if t >= COUNT_TO and not _counted:
+		_counted = true
+		cue.emit("record" if run.record else "land")
+	elif t > COUNT_FROM and not _counted and int(t * 12.0) != _tick_shown:
+		_tick_shown = int(t * 12.0)
+		cue.emit("land")
+	var cards := _cards_now()
+	if cards > _cards_seen:
+		_cards_seen = cards
+		cue.emit("milestone")
+	queue_redraw()
+
+
+func _cards_now() -> int:
+	return clampi(int((t - CARDS_FROM) / CARD_EVERY) + 1, 0, run.got.size()) if t >= CARDS_FROM else 0
+
+
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), C_BG)
+	if run.is_empty():
+		return
+	if run.record:
+		_draw_confetti()
+	var y := _head()
+	_draw_heading(y)
+	_draw_stage(y + 141.0)
+	_draw_score(y + 345.0)
+	var foot := _foot()
+	_draw_cards(y + 654.0, foot - 216.0)
+	var got_all: int = store.got.size()
+	_button("retry", Rect2(MARGIN, _snap(foot - 198.0), W - MARGIN * 2, 108), "再玩一次", true)
+	_button("badges", Rect2(MARGIN, _snap(foot - 72.0), W - MARGIN * 2, 72), "看成就　%d / %d" % [got_all, Ach.LIST.size()], false)
+
+
+func _draw_heading(y: float) -> void:
+	if run.record:
+		var first: bool = run.old_best == 0
+		_text("第一筆紀錄！" if first else "新紀錄！", W / 2, y, C_GOLD if int(t * 4.0) % 2 == 0 or t > 3.0 else C_TEXT, 72)
+	else:
+		_text("到第 %d 樓了！" % run.floor, W / 2, y, C_TEXT, 72)
+	_text(cause, W / 2, y + 90.0, C_DIM)
+
+
+## 公主站的小舞台：一段草地平台，放大 6 倍（跟 72 級字同顆粒）
+func _draw_stage(y: float) -> void:
+	var zoom := PX * 2
+	var floor_y := y + 144.0
+	for i in 3:      # 左端、中間、右端；草葉那排在站立面上方
+		for row in 2:
+			for rep in (2 if i == 1 else 1):
+				var cx: float = [0, 1 + rep, 3][i]
+				draw_texture_rect_region(ground, Rect2(W / 2 - 96.0 + cx * 48.0, floor_y - 48.0 + row * 48.0, 48, 48),
+					Rect2([0, 1 + rep, 6][i] * 8, row * 8, 8, 8))
+	var pic: Texture2D
+	var hop := 0.0
+	if run.record:
+		hop = absf(sin(t * 6.0)) * 36.0
+		pic = hero["bounce_0" if hop > 9.0 else "idle_0"]
+	else:
+		pic = hero["dying_2" if t < 0.5 else "dying_1"]
+	_pic(pic, Vector2(W / 2 - 72.0, floor_y - 120.0 - hop), zoom)
+
+
+func _draw_score(y: float) -> void:
+	var r := Rect2(MARGIN, y, W - MARGIN * 2, 285)
+	_box(r, C_GOLD if run.record else C_TEXT)
+	var share := clampf((t - COUNT_FROM) / (COUNT_TO - COUNT_FROM), 0.0, 1.0)
+	var left := r.position.x + r.size.x * 0.25
+	var right := r.position.x + r.size.x * 0.75
+	_text("這一局", left, y + 21.0, C_DIM)
+	_text(str(int(round(run.floor * share))), left, y + 63.0, C_GOLD if run.record else C_TEXT, 72)
+	_text("原本紀錄" if run.record else "最高紀錄", right, y + 21.0, C_DIM)
+	_text(str(run.old_best), right, y + 63.0, C_TEXT, 72)
+	var bar := Rect2(r.position.x + 30.0, y + 159.0, r.size.x - 60.0, 12.0)
+	if run.record:
+		_bar(bar, share, C_BAR)
+	else:
+		_bar(bar, share * run.floor / maxf(run.old_best, 1.0), C_BAR)
+	if share >= 1.0:
+		_text(_gap_text(), W / 2, y + 183.0, C_GOLD if run.record else C_TEXT)
+	_text("撐了 %d 秒　踩死 %d　道具 %d" % [run.seconds, run.kills, run.items], W / 2, y + 231.0, C_DIM)
+
+
+func _gap_text() -> String:
+	if run.record:
+		return "下次要超過 %d 樓" % run.floor if run.old_best == 0 else "比原本多了 %d 樓" % (run.floor - run.old_best)
+	if run.floor == run.old_best:
+		return "跟紀錄一樣，就差 1 樓！"
+	return "再 %d 樓就破紀錄" % (run.old_best - run.floor + 1)
+
+
+func _draw_cards(y: float, bottom: float) -> void:
+	if run.got.is_empty():
+		if t >= COUNT_TO:
+			_draw_next(y)
+		return
+	var fit := maxi(1, int((bottom - y - 48.0 + CARD_GAP) / (CARD_H + CARD_GAP)))
+	var total: int = run.got.size()
+	_text("拿到成就！" if total == 1 else "拿到 %d 個成就！" % total, W / 2, y, C_GOLD)
+	var shown := _cards_now()
+	if total > fit:
+		_draw_row(y + 48.0, shown)
+		return
+	for i in shown:
+		var a: Dictionary = Ach.find(run.got[i])
+		_draw_card(a, y + 48.0 + i * (CARD_H + CARD_GAP), badge_tex[a.id], a.desc, C_GOLD)
+
+
+## 卡片放不下：徽章排成一排，下面輪流寫每一個的名字和條件
+func _draw_row(y: float, shown: int) -> void:
+	if shown == 0:
+		return
+	var total: int = run.got.size()
+	var now := shown - 1
+	if is_settled():
+		now = int((t - CARDS_FROM - CARD_EVERY * total) / SPOTLIGHT) % total
+	_box(Rect2(MARGIN, y, W - MARGIN * 2, CARD_H * 2 + CARD_GAP), C_GOLD)
+	var step := minf(96.0, (W - MARGIN * 2 - 24.0) / total)
+	for i in shown:
+		var cx := W / 2 + (i - (total - 1) / 2.0) * step
+		_pic(badge_tex[run.got[i]], Vector2(cx - 36.0, y + 15.0), PX)
+		if i == now:
+			draw_rect(Rect2(_snap(cx - 24.0), _snap(y + 96.0), 48, 6), C_GOLD)
+	var a: Dictionary = Ach.find(run.got[now])
+	_text(a.name, W / 2, y + 111.0, C_GOLD)
+	_text(a.desc, W / 2, y + 153.0, C_DIM)
+
+
+func _draw_next(y: float) -> void:
+	var a: Dictionary = Ach.next_goal(store)
+	if a.is_empty():
+		_text("成就全部拿完了！" if store.got.size() == Ach.LIST.size() else "還有 %d 個成就沒拿到" % (Ach.LIST.size() - store.got.size()), W / 2, y + 48.0, C_GOLD)
+		return
+	_text("下一個成就", W / 2, y, C_DIM)
+	var now: int = Ach.stats(store)[a.stat]
+	_draw_card(a, y + 48.0, badge_tex[a.id + "_off"], a.desc, C_LOW)
+	_bar(Rect2(MARGIN, y + 48.0 + CARD_H + CARD_GAP, W - MARGIN * 2, 12), float(now) / a.goal, C_BAR)
+	_text("%d / %d" % [now, a.goal], W / 2, y + 48.0 + CARD_H + 30.0, C_DIM)
+
+
+func _draw_card(a: Dictionary, y: float, tex: Texture2D, desc: String, line: Color) -> void:
+	_box(Rect2(MARGIN, y, W - MARGIN * 2, CARD_H), line)
+	_pic(tex, Vector2(MARGIN + 18.0, y + 12.0), PX)
+	_text(a.name, MARGIN + 108.0, y + 9.0, C_GOLD if line == C_GOLD else C_TEXT, 36, -1)
+	_text(desc, MARGIN + 108.0, y + 51.0, C_DIM, 36, -1)
+
+
+## 紙片：位置直接由時間算，不用存狀態。框和按鈕都有底色，會蓋住後面的紙片
+func _draw_confetti() -> void:
+	for i in 60:
+		var speed := 150.0 + (i * 37) % 130
+		var x := fmod(i * 131.0, W) + sin(t * 2.0 + i) * 18.0
+		var y := (t - fmod(i * 0.137, 2.0)) * speed
+		if y < 0.0:
+			continue
+		y = fmod(y, size.y + 30.0) - 15.0
+		var flip := int(t * 6.0 + i) % 2 == 0
+		draw_rect(Rect2(_snap(x), _snap(y), 12 if flip else 6, 6 if flip else 12), CONFETTI[i % CONFETTI.size()])

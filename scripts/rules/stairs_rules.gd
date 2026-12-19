@@ -1,0 +1,401 @@
+extends RefCounted
+## 規則模組：一局遊戲的全部邏輯，不建任何節點，畫面和模擬測試都呼叫它。
+## 每秒固定 60 拍，每拍呼叫一次 step(動作)。鏡頭照難度表往下捲，跟玩家無關。
+## 全整數（1 像素 = 16 小單位）、自己寫的方框落地判定，不用引擎物理、不用三角函數。
+## 落地判定：這一拍腳從平台頂面上方跨到下方才算，終端速度小於層距，所以不會穿過去。
+
+const Levels := preload("res://scripts/rules/stairs_levels.gd")
+const Table := preload("res://scripts/rules/stairs_table.gd")
+const K := Levels.Kind
+
+enum Action { NONE, LEFT, RIGHT }
+enum Death { NONE, BOTTOM, CEILING, SPIKE, MOB }
+
+const SUB: int = 16
+const PLAY_H: int = 1256 * SUB          # 天花板到畫面底死亡線（跟 main.gd PLAY_H 一致）
+const BODY_H: int = Levels.BODY_H
+const CEIL_HIT: int = 14 * SUB          # 頭碰到天花板尖刺的距離
+const GRAVITY: int = Levels.GRAVITY
+const VY_MAX: int = Levels.VY_MAX
+const MOVE: int = Levels.MOVE
+const CONVEYOR: int = 37                # 約 140 px/s：站著不動 0.7 秒左右被推下去，逆著走每秒還能前進 180 px
+const SPRING_VY: int = Levels.SPRING_VY
+const FOOT_HALF: int = Levels.FOOT_HALF # 腳有碰到平台就算踩到，綠的、尖刺同一套（畫面上裙襬半寬約 15 px）
+const SUPPORT_MARGIN: int = FOOT_HALF   # 角色中心超出平台邊緣多少還站得住
+const SLAB_H: int = Levels.SLAB_H       # 平台石座多厚，掉落時身體側面會被擋住、不會穿進去
+const LIVES: int = 3                    # 三條命，不會補（多米 2026-12-20：要有容錯；以前是一碰就死）
+const INVULN_TICKS: int = 90            # 掉一條命後無敵 1.5 秒，夠走下尖刺
+const BREATHER_TICKS: int = 90          # 掉一條命後捲動慢下來 1.5 秒，不然卡在天花板下會連掉三條
+const BREATHER_PERMILLE: int = 250      # 這段時間的捲動速度（千分之幾）
+const RESCUE_DEPTH: int = PLAY_H * 35 / 100   # 掉出畫面底還有命：從畫面這個高度往下找一塊安全平台放回來
+const FRAGILE_TICKS: int = 21           # 翻板踩上去 0.35 秒翻開
+const IGNORE_TICKS: int = 24
+const GEN_AHEAD: int = 2
+# 怪物：碰到就死；往下掉、腳還在怪物中線以上就算踩到，踩死後小彈一下
+const STOMP_VY: int = -104              # 約彈高 42 px
+const MOB_HIT_W: int = Levels.MOB_HIT_W # 公主半寬 15 + 史萊姆半寬 19，只讓 2 px
+const BAT_H: int = 27 * SUB
+const SLIME_H: int = 27 * SUB
+const HEAD_SLACK: int = 8 * SUB         # 頭頂縮一點再算碰到
+# 道具
+const ITEM_HIT_W: int = 30 * SUB
+const ITEM_HIT_H: int = 16 * SUB
+const CLOCK_TICKS: int = 300            # 時鐘：5 秒捲動減半
+const BOOTS_TICKS: int = 300            # 鐵靴：5 秒踩尖刺沒事、碰到怪物就踩死
+const BOOTS_GRACE: int = 45             # 鐵靴到期後的緩衝，免得剛好站在尖刺上就死
+const HELMET_INVULN: int = 75           # 頭盔擋掉一次後無敵多久
+
+var levels: Levels
+var tick: int = 0
+var camera_y: int = 0
+var cam_acc: int = 0
+var x: int = 0
+var feet: int = 0
+var vy: int = 0
+var on_plat: int = -1
+var on_level: int = 0
+var hp: int = LIVES                     # 剩幾條命
+var invuln: int = 0
+var ignore_plat: int = -1
+var ignore_left: int = 0
+var death: int = Death.NONE
+var last_hurt: int = Death.NONE
+var hp_lost: int = 0
+var fragile_at: Dictionary = {}         # 平台編號 -> 第幾拍被踩
+var mob_dead: Dictionary = {}           # 層數 -> 第幾拍被踩死
+var item_taken: Dictionary = {}         # 層數 -> true
+var items_got: int = 0
+var kills: int = 0
+var helmet: bool = false
+var clock_left: int = 0
+var boots_left: int = 0
+var breather_left: int = 0
+var side_plat: int = -1                 # 這一拍身體側面被哪塊平台擋住（-1 = 沒有），量手感用
+var events: Array = []                  # 這一拍發生的事，給畫面做特效；模擬不用看
+
+
+func _init(shared_levels: Levels, start_level: int = 0) -> void:
+	levels = shared_levels
+	levels.ensure(start_level + GEN_AHEAD)
+	# 測試選樓可能選到尖刺或有史萊姆的那層，往下找乾淨的一般平台開局
+	while levels.plat_kind[levels.plat_first[start_level]] != K.NORMAL or levels.mob_kind[start_level] == Levels.Mob.SLIME:
+		start_level += 1
+		levels.ensure(start_level + GEN_AHEAD)
+	camera_y = levels.level_y(start_level) - Levels.FIRST_Y
+	on_level = start_level
+	on_plat = levels.plat_first[start_level]
+	x = levels.plat_center(on_plat)
+	feet = levels.level_y(start_level)
+	_ensure_generated()
+
+
+func clone() -> RefCounted:
+	## 複一份往前試跑（模擬玩家前瞻、找路檢查用），不改原本的狀態。樓層資料共用。
+	var c: RefCounted = get_script().new(levels, 0)
+	c.tick = tick
+	c.camera_y = camera_y
+	c.cam_acc = cam_acc
+	c.x = x
+	c.feet = feet
+	c.vy = vy
+	c.on_plat = on_plat
+	c.on_level = on_level
+	c.hp = hp
+	c.invuln = invuln
+	c.ignore_plat = ignore_plat
+	c.ignore_left = ignore_left
+	c.death = death
+	c.last_hurt = last_hurt
+	c.hp_lost = hp_lost
+	c.fragile_at = fragile_at.duplicate()
+	c.mob_dead = mob_dead.duplicate()
+	c.item_taken = item_taken.duplicate()
+	c.items_got = items_got
+	c.kills = kills
+	c.helmet = helmet
+	c.clock_left = clock_left
+	c.boots_left = boots_left
+	c.breather_left = breather_left
+	return c
+
+
+func is_over() -> bool:
+	return death != Death.NONE
+
+
+## 分數：鏡頭走過幾層（第 1 樓開始）。直接對到難度表上的位置。
+func floor_count() -> int:
+	return camera_y / Levels.GAP_Y + 1
+
+
+## 狀態指紋：比兩局是不是一模一樣
+func state_hash() -> int:
+	return hash([tick, camera_y, cam_acc, x, feet, vy, on_plat, hp, invuln, death, levels.plat_left.size(),
+		kills, items_got, helmet, clock_left, boots_left, breather_left])
+
+
+func is_broken(p: int) -> bool:
+	return fragile_at.has(p) and tick - int(fragile_at[p]) >= FRAGILE_TICKS
+
+
+func _ensure_generated() -> void:
+	var bottom_level: int = (camera_y + PLAY_H - Levels.FIRST_Y) / Levels.GAP_Y
+	levels.ensure(maxi(bottom_level, 0) + GEN_AHEAD)
+
+
+func _supported(p: int) -> bool:
+	return x >= levels.plat_left[p] - SUPPORT_MARGIN and x <= levels.plat_right[p] + SUPPORT_MARGIN
+
+
+func step(action: int) -> void:
+	events.clear()
+	if death != Death.NONE:
+		return
+	tick += 1
+	_scroll()
+	var old_feet: int = feet
+	_move(action)
+	_fall()
+	_take_items()
+	_touch_mobs(old_feet)
+	_ceiling()
+	_stand_on_spike()
+	_count_down()
+	if ignore_left > 0:
+		ignore_left -= 1
+		if ignore_left == 0:
+			ignore_plat = -1
+	if feet - BODY_H > camera_y + PLAY_H:
+		_fall_out()
+	if hp <= 0:
+		death = last_hurt
+
+
+func _count_down() -> void:
+	if invuln > 0:
+		invuln -= 1
+	if breather_left > 0:
+		breather_left -= 1
+	if clock_left > 0:
+		clock_left -= 1
+	if boots_left > 0:
+		boots_left -= 1
+		if boots_left == 0:
+			invuln = maxi(invuln, BOOTS_GRACE)
+
+
+## 無敵時間一過還賴在尖刺上：再扣一次
+func _stand_on_spike() -> void:
+	if on_plat >= 0 and levels.plat_kind[on_plat] == K.SPIKE and boots_left == 0:
+		_hurt(Death.SPIKE)
+
+
+## 掉出畫面底：一定扣一條命（頭盔、無敵都不擋），還有命就放回畫面裡的安全平台
+func _fall_out() -> void:
+	hp -= 1
+	hp_lost += 1
+	last_hurt = Death.BOTTOM
+	events.append(["hurt", Death.BOTTOM])
+	if hp <= 0:
+		return
+	var k: int = _rescue_level()
+	var p: int = levels.plat_first[k]
+	x = levels.plat_center(p)
+	ignore_plat = -1
+	ignore_left = 0
+	invuln = INVULN_TICKS
+	breather_left = BREATHER_TICKS
+	_land(p, k, levels.level_y(k))        # 當成剛落地：彈簧會彈、翻板會開始倒數
+	events.append(["rescue", p])
+
+
+## 4 層內先找沒有史萊姆的一般平台（再低就太靠近畫面底），沒有就用最上面那塊不是尖刺、還沒翻開的
+func _rescue_level() -> int:
+	var first: int = maxi((camera_y + RESCUE_DEPTH - Levels.FIRST_Y + Levels.GAP_Y - 1) / Levels.GAP_Y, 0)
+	levels.ensure(first + 6)
+	var spare: int = -1
+	for k in range(first, first + 6):
+		var p: int = levels.plat_first[k]
+		if k < first + 4 and levels.plat_kind[p] == K.NORMAL and (levels.mob_kind[k] != Levels.Mob.SLIME or mob_dead.has(k)):
+			return k
+		if spare < 0 and levels.plat_kind[p] != K.SPIKE and not is_broken(p):
+			spare = k
+	return maxi(spare, first)
+
+
+## 身體碰得到的只有附近兩三層
+func _near_levels() -> Array:
+	var k: int = (feet - Levels.FIRST_Y) / Levels.GAP_Y
+	return range(maxi(k - 1, 0), mini(k + 3, levels.generated_count()))
+
+
+func _take_items() -> void:
+	for k in _near_levels():
+		var kind: int = levels.item_kind[k]
+		if kind == Levels.Item.NONE or item_taken.has(k):
+			continue
+		var iy: int = levels.item_y[k]
+		if absi(x - levels.item_x[k]) > ITEM_HIT_W or feet < iy - ITEM_HIT_H or feet - BODY_H > iy + ITEM_HIT_H:
+			continue
+		item_taken[k] = true
+		items_got += 1
+		match kind:
+			Levels.Item.HELMET:
+				helmet = true
+			Levels.Item.CLOCK:
+				clock_left = CLOCK_TICKS
+			Levels.Item.BOOTS:
+				boots_left = BOOTS_TICKS
+		events.append(["item", k])
+
+
+func _touch_mobs(old_feet: int) -> void:
+	for k in _near_levels():
+		var kind: int = levels.mob_kind[k]
+		if kind == Levels.Mob.NONE or mob_dead.has(k):
+			continue
+		var bottom: int = levels.mob_y[k]
+		var h: int = BAT_H if kind == Levels.Mob.BAT else SLIME_H
+		if feet <= bottom - h or feet - BODY_H + HEAD_SLACK >= bottom:
+			continue
+		if absi(x - levels.mob_x(k, tick)) > MOB_HIT_W:
+			continue
+		var from_above: bool = feet > old_feet and old_feet <= bottom - h / 2
+		if from_above or boots_left > 0:
+			mob_dead[k] = tick
+			kills += 1
+			events.append(["stomp", k])
+			if from_above:
+				on_plat = -1
+				vy = STOMP_VY
+				feet = bottom - h
+		else:
+			_hurt(Death.MOB)
+
+
+func _scroll() -> void:
+	var cam_level: int = maxi((camera_y + PLAY_H / 2 - Levels.FIRST_Y) / Levels.GAP_Y, 0)
+	var ticks_per_level: int = levels.table.get_level_ms(cam_level) * 60
+	var speed: int = 500 if clock_left > 0 else 1000
+	if breather_left > 0:
+		speed = mini(speed, BREATHER_PERMILLE)
+	cam_acc += Levels.GAP_Y * speed
+	var adv: int = cam_acc / ticks_per_level
+	cam_acc -= adv * ticks_per_level
+	camera_y += adv
+	_ensure_generated()
+
+
+func _move(action: int) -> void:
+	side_plat = -1
+	var old_x: int = x
+	if action == Action.LEFT:
+		x -= MOVE
+	elif action == Action.RIGHT:
+		x += MOVE
+	if on_plat >= 0:
+		match levels.plat_kind[on_plat]:
+			K.LEFT:
+				x -= CONVEYOR
+			K.RIGHT:
+				x += CONVEYOR
+	x = clampi(x, Levels.PLAYER_HALF_W, Levels.WORLD_W - Levels.PLAYER_HALF_W)
+	_block_sides(old_x)
+	if on_plat >= 0 and (not _supported(on_plat) or is_broken(on_plat)):
+		if is_broken(on_plat):
+			events.append(["break", on_plat])
+		on_plat = -1
+		vy = 0
+
+
+## 往下掉時身體碰到平台側面會被擋住，貼著邊滑下去，不會從尖刺中間穿過去。
+## 剛離開的那塊不擋：平台常疊在正下方，走出去要能馬上往回鑽，不然會被迫貼著它垂直掉（多米 2026-12-19 抱怨過）
+## 只擋「從外面進來」：被天花板推下去、從下面彈上來時本來就在平台範圍內，不管
+func _block_sides(old_x: int) -> void:
+	if on_plat >= 0 or x == old_x:
+		return
+	var k: int = (feet - Levels.FIRST_Y) / Levels.GAP_Y
+	if feet <= Levels.FIRST_Y or k >= levels.generated_count() or k == on_level:
+		return
+	var ly: int = levels.level_y(k)
+	if feet <= ly or feet - BODY_H >= ly + SLAB_H:
+		return
+	var base: int = levels.plat_first[k]
+	for p in range(base, base + levels.plat_count[k]):
+		if is_broken(p):
+			continue
+		var lo: int = levels.plat_left[p] - FOOT_HALF
+		var hi: int = levels.plat_right[p] + FOOT_HALF
+		if old_x <= lo and x > lo:
+			x = lo
+			side_plat = p
+		elif old_x >= hi and x < hi:
+			x = hi
+			side_plat = p
+
+
+func _fall() -> void:
+	if on_plat >= 0:
+		feet = levels.level_y(on_level)
+		return
+	vy = mini(vy + GRAVITY, VY_MAX)
+	var old_feet: int = feet
+	feet += vy
+	if vy <= 0:
+		return
+	var k: int = (feet - Levels.FIRST_Y) / Levels.GAP_Y
+	var ly: int = levels.level_y(k)
+	if k < 0 or k >= levels.generated_count() or old_feet >= ly or feet < ly:
+		return
+	var base: int = levels.plat_first[k]
+	for p in range(base, base + levels.plat_count[k]):
+		if p != ignore_plat and not is_broken(p) and _supported(p):
+			_land(p, k, ly)
+			return
+
+
+func _land(p: int, k: int, ly: int) -> void:
+	feet = ly
+	vy = 0
+	on_plat = p
+	on_level = k
+	events.append(["land", p])
+	match levels.plat_kind[p]:
+		K.SPIKE:
+			pass          # 扣血在 _stand_on_spike，鐵靴、頭盔都在那裡判斷
+		K.SPRING:
+			on_plat = -1
+			vy = SPRING_VY
+			feet -= SUB * 2
+			events.append(["spring", p])
+		K.FRAGILE:
+			if not fragile_at.has(p):
+				fragile_at[p] = tick
+
+
+func _ceiling() -> void:
+	if feet - BODY_H >= camera_y + CEIL_HIT:
+		return
+	_hurt(Death.CEILING)
+	if on_plat >= 0:
+		ignore_plat = on_plat     # 被天花板推下去，穿過腳下這塊
+		ignore_left = IGNORE_TICKS
+		on_plat = -1
+	feet = camera_y + CEIL_HIT + BODY_H + SUB * 2
+	vy = 53
+
+
+func _hurt(source: int) -> void:
+	if invuln > 0:
+		return
+	hp_lost += 1
+	if helmet:
+		helmet = false
+		invuln = HELMET_INVULN
+		events.append(["helmet", source])
+		return
+	hp -= 1
+	invuln = INVULN_TICKS
+	breather_left = BREATHER_TICKS
+	last_hurt = source
+	events.append(["hurt", source])

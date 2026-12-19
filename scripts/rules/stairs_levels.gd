@@ -1,0 +1,342 @@
+extends RefCounted
+## 樓層生成：每層剛好一塊平台，位置隨機，種類照難度表的權重抽（擺法照 NS-SHAFT 原版影片，見 .vibe/關卡重做規格.md）。
+## 第 k 層長什麼樣只看 (seed, k) 和前面幾層，完全不看玩家，所以同一個 seed 永遠是同一組樓梯。
+## 活路在生成時就保證：一路記著「從上一塊安全平台走出去，落到這個高度時 x 可能在哪些區間」，
+## 尖刺不准把區間堵光，安全平台一定要接得到區間，兩邊都留 1 格容錯。不合格就照同一條亂數流重抽。
+## 單位：1 像素 = 16 個小單位，全整數。x 從左牆內側算起。
+## 紅白機磚格：1 美術像素 = 3 螢幕 px，一格 8×8 = 24 px。平台左緣、寬度、頂面 y 都貼齊 24 px 格線。
+
+const Rng := preload("res://scripts/rules/endless_rng.gd")
+const Table := preload("res://scripts/rules/stairs_table.gd")
+
+enum Kind { NORMAL, SPIKE, LEFT, RIGHT, FRAGILE, SPRING }
+enum Mob { NONE, BAT, SLIME }
+enum Item { NONE, HELMET, CLOCK, BOOTS }
+
+const SUB: int = 16
+const CELL_W: int = 24 * SUB            # 一格磚（8 美術像素 × 3）
+const CELL_COUNT: int = 28
+const WORLD_W: int = CELL_COUNT * CELL_W   # 兩面牆之間的寬度（672 px）
+const PLAYER_HALF_W: int = 18 * SUB
+const GAP_Y: int = 144 * SUB            # 層距（6 格）
+const FIRST_Y: int = 744 * SUB          # 第 0 層離天花板多遠（31 格，畫面中下；多米：起點不要太靠上）
+# 走路和掉落的物理量。規則模組也用這幾個，生成要靠它們算「飄不飄得到」
+const GRAVITY: int = 8                  # 小單位 / 拍²，約 1800 px/s²
+const VY_MAX: int = 253                 # 約 950 px/s，每拍約 16 px，遠小於層距 144 px
+const MOVE: int = 85                    # 約 318 px/s
+const SPRING_VY: int = -136             # 彈簧彈高 70 px，大約半層，不會彈回上一層
+const BODY_H: int = 48 * SUB            # 主角 16 美術像素高 × 3
+const FOOT_HALF: int = 12 * SUB         # 腳的半寬：腳有碰到平台就算踩到
+const SLAB_H: int = 24 * SUB            # 平台石座多厚，身體側面會被擋住
+const MOB_HIT_W: int = 32 * SUB         # 角色和怪物的中心橫向差多少以內算碰到
+
+const SAFE_START: int = 3               # 第 0 到 3 層只給一般平台
+const MAX_SPIKE_RUN: int = 3            # 尖刺最多連幾層
+const MARGIN: int = CELL_W              # 活路兩側的容錯：1 格
+const MIN_CELLS: int = 5                # 平台最窄幾格
+const MIN_SPOTS: int = 4                # 翻板後面的尖刺，至少要留這麼多個位置給下一塊安全平台
+const HOVER: int = 12                   # 從彈簧中間彈起來，飄出邊緣之後、落回彈簧高度之前，還剩幾拍可以往外飄
+const TRIES: int = 60                   # 位置重抽幾次還不合格，才從左到右掃一遍找
+const LEVEL_STREAM: int = 11
+const MOB_STREAM: int = 12              # 怪物、道具各用自己的亂數流
+const ITEM_STREAM: int = 13
+const SLIME_HALF_W: int = 18 * SUB
+const SLIME_FREE: int = 3 * CELL_W      # 史萊姆只在平台一側來回走，另一側空這麼寬給人落腳和離開
+const BAT_ABOVE: int = 60 * SUB         # 蝙蝠腳底離這層平台多高：站著的人碰不到，掉下來的人會碰到
+const BAT_REACH: int = 108 * SUB        # 蝙蝠以平台為中心，左右各飛多遠
+const BAT_HALF_W: int = 24 * SUB
+const ITEM_ABOVE: int = 78 * SUB        # 道具中心離這層平台多高：在平台外側上空，吃完要飄回平台
+
+var table: Table
+var plat_first: PackedInt64Array = []   # 第 k 層的平台在平台陣列的位置
+var plat_count: PackedInt64Array = []   # 現在固定是 1
+var plat_left: PackedInt64Array = []
+var plat_right: PackedInt64Array = []
+var plat_kind: PackedInt64Array = []
+# 怪物、道具：每層最多一隻、一個，用層數當編號
+var mob_kind: PackedInt64Array = []
+var mob_l: PackedInt64Array = []        # 來回走的中心點範圍
+var mob_r: PackedInt64Array = []
+var mob_y: PackedInt64Array = []        # 腳底世界 y
+var mob_step: PackedInt64Array = []     # 每拍走幾小單位
+var mob_phase: PackedInt64Array = []
+var item_kind: PackedInt64Array = []
+var item_x: PackedInt64Array = []
+var item_y: PackedInt64Array = []       # 中心世界 y
+var fallback_count: int = 0             # 重抽 TRIES 次都不合格、改用掃描找位置的次數
+
+var _run_seed: int = 0
+# 離開一塊平台之後的時間表：CROSS 是第幾拍落到下面第 n 層的高度，
+# CLEAR 是第幾拍身體完全低於第 n 層的石座（n = 0 是剛離開的那塊）
+enum { CROSS, CLEAR }
+var _walk: Array = _time_fall(0)        # 走出去、翻板打開
+var _bounce: Array = _time_fall(-SPRING_VY)   # 從彈簧彈出去：落回彈簧高度時已經有速度，比較快
+var _fly: Array = _walk                 # 上一塊安全平台適用哪一張
+var _spike_run: int = 0                 # 上一塊安全平台之後已經連幾層尖刺
+# 活路區間。外層每一項都要走得通（翻板的左端、右端各算一項），內層是 [最左, 最右]、有一段走得通就行
+var _routes: Array = []
+
+
+func _init(run_seed: int, diff_table: Table) -> void:
+	_run_seed = run_seed
+	table = diff_table
+
+
+func level_y(level: int) -> int:
+	return FIRST_Y + level * GAP_Y
+
+
+func generated_count() -> int:
+	return plat_first.size()
+
+
+func ensure(level: int) -> void:
+	while plat_first.size() <= level:
+		_make_level(plat_first.size())
+
+
+func plat_center(p: int) -> int:
+	return (plat_left[p] + plat_right[p]) / 2
+
+
+## 怪物中心 x：只看第幾拍，不存狀態，所以試跑和重播都一定一樣
+func mob_x(level: int, tick: int) -> int:
+	var span: int = mob_r[level] - mob_l[level]
+	var u: int = (tick * mob_step[level] + mob_phase[level]) % (span * 2)
+	return mob_l[level] + (u if u < span else span * 2 - u)
+
+
+func mob_dir(level: int, tick: int) -> int:
+	var span: int = mob_r[level] - mob_l[level]
+	return 1 if (tick * mob_step[level] + mob_phase[level]) % (span * 2) < span else -1
+
+
+static func _time_fall(vy0: int) -> Array:
+	var cross: PackedInt64Array = [0]
+	var clear: PackedInt64Array = []
+	var y: int = vy0
+	var vy: int = vy0
+	var t: int = 0
+	while cross.size() <= MAX_SPIKE_RUN + 1:
+		t += 1
+		vy = mini(vy + GRAVITY, VY_MAX)
+		y += vy
+		if clear.size() < cross.size() and y >= (cross.size() - 1) * GAP_Y + SLAB_H + BODY_H:
+			clear.append(t)
+		if y >= cross.size() * GAP_Y:
+			cross.append(t)
+	return [cross, clear]
+
+
+func _make_level(level: int) -> void:
+	var rng: Rng = Rng.new(_run_seed, LEVEL_STREAM * 1000000 + level)
+	var w: int = maxi((table.get_plat_w(level) * SUB + CELL_W / 2) / CELL_W, 1)
+	var kind: int = _pick_kind(level, rng)
+	var c0: int = (CELL_COUNT - w) / 2
+	if level > 0:
+		c0 = _pick_cell(level, kind, w, rng)
+		if c0 < 0:                       # 這種尖刺怎麼擺都會堵死（實際沒遇過）：改放一般平台
+			kind = Kind.NORMAL
+			c0 = maxi(_scan_cell(kind, w), 0)
+	var l: int = c0 * CELL_W
+	var r: int = l + w * CELL_W
+	plat_first.append(plat_left.size())
+	plat_count.append(1)
+	plat_left.append(l)
+	plat_right.append(r)
+	plat_kind.append(kind)
+	var exit_side: int = _add_mob_and_item(level, l, r, kind)
+	if kind == Kind.SPIKE:
+		_spike_run += 1
+		for i in _routes.size():
+			_routes[i] = _past_spike(_routes[i], l, r, _spike_run)
+	else:
+		_spike_run = 0
+		_routes = _leave(l, r, kind, exit_side)
+
+
+func _pick_kind(level: int, rng: Rng) -> int:
+	if level <= SAFE_START:
+		return Kind.NORMAL
+	var w: PackedInt64Array = table.get_kind_weights(level)
+	if _spike_run >= MAX_SPIKE_RUN:
+		w[Kind.SPIKE] = 0
+	var total: int = 0
+	for v in w:
+		total += v
+	var roll: int = int(rng.next_u32() % total)
+	for k in w.size():
+		roll -= w[k]
+		if roll < 0:
+			return k
+	return Kind.NORMAL
+
+
+func _pick_cell(level: int, kind: int, w: int, rng: Rng) -> int:
+	for i in TRIES:
+		var c0: int = int(rng.next_u32() % (CELL_COUNT - w + 1))
+		if _passable(kind, c0 * CELL_W, (c0 + w) * CELL_W) and not _scrapes_side(level, c0 * CELL_W, (c0 + w) * CELL_W):
+			return c0
+	fallback_count += 1
+	return _scan_cell(kind, w)
+
+
+func _scan_cell(kind: int, w: int) -> int:
+	for c0 in CELL_COUNT - w + 1:
+		if _passable(kind, c0 * CELL_W, (c0 + w) * CELL_W):
+			return c0
+	return -1
+
+
+## 這塊擺在這裡，活路還在不在：安全平台要接得到，尖刺不能堵光
+func _passable(kind: int, l: int, r: int) -> bool:
+	if kind != Kind.SPIKE:
+		return _catches(_routes, l, r)
+	var next: Array = []
+	for route in _routes:
+		next.append(_past_spike(route, l, r, _spike_run + 1))
+		if next[-1].is_empty():
+			return false
+	if next.size() == 1:
+		return true
+	# 翻板：左端、右端掉下去的人繞過尖刺後可能離很遠，要確定還有一塊平台兩邊都接得到
+	var spots: int = 0
+	for c0 in CELL_COUNT - MIN_CELLS + 1:
+		if _catches(next, c0 * CELL_W, (c0 + MIN_CELLS) * CELL_W):
+			spots += 1
+	return spots >= MIN_SPOTS
+
+
+static func _catches(routes: Array, l: int, r: int) -> bool:
+	for route in routes:
+		if not _hits(route, l - FOOT_HALF + MARGIN, r + FOOT_HALF - MARGIN):
+			return false
+	return true
+
+
+static func _hits(route: Array, lo: int, hi: int) -> bool:
+	for s in route:
+		if s[0] <= hi and s[1] >= lo:
+			return true
+	return false
+
+
+## 從上面幾層的平台走出去、一直按著同一邊，會不會剛好差一點踩到、撞上這塊的側面被迫垂直掉
+func _scrapes_side(level: int, l: int, r: int) -> bool:
+	for n in range(1, mini(level, MAX_SPIKE_RUN) + 1):
+		var q: int = plat_first[level - n]
+		if plat_kind[q] == Kind.SPIKE:
+			continue
+		var gap: int = maxi(l - plat_right[q], plat_left[q] - r) - 2 * FOOT_HALF
+		if gap > MOVE * (_walk[CROSS][n] - 1) and gap <= MOVE * (_walk[CLEAR][n] + 1):
+			return true
+	return false
+
+
+## 離開一塊安全平台，落到下一層高度時 x 可能在哪。exit_side 不是 0 就只算那一邊（另一邊有史萊姆）
+func _leave(l: int, r: int, kind: int, exit_side: int) -> Array:
+	_fly = _bounce if kind == Kind.SPRING else _walk
+	var far: int = MOVE * (_fly[CROSS][1] - 1)
+	if kind == Kind.SPRING:
+		far += MOVE * HOVER
+	if kind == Kind.FRAGILE:             # 翻開時人可能在任何地方，左端、右端掉下去都要有路
+		return [[_walls(l + CELL_W - far, l + CELL_W + far)], [_walls(r - CELL_W - far, r - CELL_W + far)]]
+	var back: int = MOVE * (_fly[CROSS][1] - _fly[CLEAR][0])     # 走出去再鑽回正下方，要先等身體低於石座
+	var route: Array = []
+	if exit_side <= 0 and l - FOOT_HALF > PLAYER_HALF_W:
+		route.append(_walls(l - FOOT_HALF - far, l - FOOT_HALF + back))
+	if exit_side >= 0 and r + FOOT_HALF < WORLD_W - PLAYER_HALF_W:
+		route.append(_walls(r + FOOT_HALF - back, r + FOOT_HALF + far))
+	return [route]
+
+
+## 閃過第 n 層的尖刺（兩邊各留 MARGIN），落到再下一層高度時 x 可能在哪
+func _past_spike(route: Array, l: int, r: int, n: int) -> Array:
+	var far: int = MOVE * (_fly[CROSS][n + 1] - _fly[CROSS][n])
+	var back: int = MOVE * (_fly[CROSS][n + 1] - _fly[CLEAR][n])
+	var out: Array = []
+	for s in route:
+		if s[0] <= l - FOOT_HALF - MARGIN:
+			var hi: int = mini(s[1], l - FOOT_HALF - MARGIN)
+			out.append(_walls(s[0] - far, mini(hi + far, l - FOOT_HALF + back)))
+		if s[1] >= r + FOOT_HALF + MARGIN:
+			var lo: int = maxi(s[0], r + FOOT_HALF + MARGIN)
+			out.append(_walls(maxi(lo - far, r + FOOT_HALF - back), s[1] + far))
+	return out
+
+
+static func _walls(lo: int, hi: int) -> PackedInt64Array:
+	return [maxi(lo, PLAYER_HALF_W), mini(hi, WORLD_W - PLAYER_HALF_W)]
+
+
+## 這層的怪物和道具，只放在站得住的平台。回傳人只能從哪邊離開（0 = 兩邊都行）
+func _add_mob_and_item(level: int, l: int, r: int, kind: int) -> int:
+	var rng: Rng = Rng.new(_run_seed, MOB_STREAM * 1000000 + level)
+	var slime: bool = int(rng.next_u32() % 1000) < table.get_slime(level) and kind == Kind.NORMAL
+	# 蝙蝠不放彈簧上面：彈起來會從底下撞到牠。也不放在尖刺的下一層：從尖刺旁邊擠下來只有一條窄路，
+	# 又快又沒得選，牠剛好飛在那裡就是死路
+	var bat: bool = int(rng.next_u32() % 1000) < table.get_bat(level) and kind != Kind.SPIKE and kind != Kind.SPRING and _spike_run == 0
+	var phase: int = int(rng.next_u32() % 100000)
+	var side: int = -1 if rng.next_u32() % 2 == 0 else 1
+	var speed: int = table.get_mob_speed(level)
+	if slime and not _slime_side_ok(l, r, side):
+		side = -side
+		slime = _slime_side_ok(l, r, side)
+	if slime:
+		var ml: int = l + (SLIME_HALF_W if side > 0 else SLIME_FREE)
+		_add_mob(Mob.SLIME, ml, ml + r - l - SLIME_HALF_W - SLIME_FREE, level_y(level), speed / 2, phase)
+		_add_item(level, Item.NONE, 0)
+		return side
+	if bat:
+		var c: int = (l + r) / 2
+		_add_mob(Mob.BAT, maxi(c - BAT_REACH, BAT_HALF_W), mini(c + BAT_REACH, WORLD_W - BAT_HALF_W), level_y(level) - BAT_ABOVE, speed, phase)
+	else:
+		_add_mob(Mob.NONE, 0, 1, 0, 60, 0)
+	var irng: Rng = Rng.new(_run_seed, ITEM_STREAM * 1000000 + level)
+	if int(irng.next_u32() % 1000) < table.get_item(level) and not bat and kind != Kind.SPIKE and kind != Kind.SPRING:
+		# 放在平台外側 2 到 2.5 格的上空：從那邊下來順路吃得到，吃完要馬上飄回平台
+		var off: int = 2 * CELL_W + int(irng.next_u32() % 2) * CELL_W / 2
+		var item: int = _pick_item(irng)
+		for x in ([l - off, r + off] if irng.next_u32() % 2 == 0 else [r + off, l - off]):
+			if x >= PLAYER_HALF_W and x <= WORLD_W - PLAYER_HALF_W and _hits(_routes[0], x, x):
+				_add_item(level, item, x)
+				return 0
+	_add_item(level, Item.NONE, 0)
+	return 0
+
+
+## 史萊姆空出來的那一側：人走得出去，而且從上一塊安全平台落得到
+func _slime_side_ok(l: int, r: int, side: int) -> bool:
+	if r - l < SLIME_HALF_W + SLIME_FREE + CELL_W:
+		return false
+	if (l - FOOT_HALF if side < 0 else WORLD_W - r - FOOT_HALF) <= PLAYER_HALF_W:
+		return false
+	var a: int = MARGIN - FOOT_HALF            # 落腳處離外緣多遠（兩側各留 1 格容錯）
+	var b: int = SLIME_FREE - MOB_HIT_W - MARGIN
+	for route in _routes:
+		if not (_hits(route, l + a, l + b) if side < 0 else _hits(route, r - b, r - a)):
+			return false
+	return true
+
+
+func _add_mob(kind: int, l: int, r: int, y: int, speed_px: int, phase: int) -> void:
+	mob_kind.append(kind)
+	mob_l.append(l)
+	mob_r.append(r)
+	mob_y.append(y)
+	mob_step.append(speed_px * SUB / 60)
+	mob_phase.append(phase % ((r - l) * 2))
+
+
+func _add_item(level: int, kind: int, x: int) -> void:
+	item_kind.append(kind)
+	item_x.append(x)
+	item_y.append(level_y(level) - ITEM_ABOVE)
+
+
+func _pick_item(irng: Rng) -> int:
+	var w: PackedInt64Array = table.item_weight
+	var r: int = int(irng.next_u32() % (w[0] + w[1] + w[2]))
+	if r < w[0]:
+		return Item.HELMET
+	return Item.CLOCK if r < w[0] + w[1] else Item.BOOTS

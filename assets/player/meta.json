@@ -1,0 +1,12 @@
+{
+ "w": 24,
+ "h": 20,
+ "body_h": 16,
+ "frames": {
+  "idle": 2,
+  "run": 4,
+  "fall": 2,
+  "bounce": 1,
+  "dying": 3
+ }
+}
