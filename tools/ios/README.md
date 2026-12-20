@@ -19,10 +19,14 @@
 
 ## 三、放六個 secrets
 
-跟蘿蔔旅行那個 repo 放的一模一樣：`APPLE_DIST_P12_BASE64`、`APPLE_DIST_P12_PASSWORD`、`APPLE_TEAM_ID`、`ASC_PRIVATE_KEY`（或 `ASC_KEY_P8_BASE64`）、`ASC_KEY_ID`、`ASC_ISSUER_ID`。GitHub 不給人讀出來，要從你電腦上原本的檔案再放一次。
+開 https://github.com/domyweb666/princess-stairs/settings/secrets/actions ，按 New repository secret，一個一個加。跟蘿蔔旅行那個 repo 放的一模一樣：`APPLE_DIST_P12_BASE64`、`APPLE_DIST_P12_PASSWORD`、`APPLE_TEAM_ID`、`ASC_PRIVATE_KEY`（或 `ASC_KEY_P8_BASE64`）、`ASC_KEY_ID`、`ASC_ISSUER_ID`。GitHub 不給人讀出來，要從你電腦上原本的檔案再放一次。
 
 ## 之後每出一版
 
-改 `testflight_notes.txt` 的測試說明，推一個新的 `tf-` 標籤（tf-1、tf-2，不能重複）。版號在 `export_presets.cfg` 的 `short_version`。
+改 `testflight_notes.txt` 的測試說明，提交，然後跑 `bash tools/ios/publish.sh "這版改了什麼" tf-1`。標籤下一版用 tf-2，不能重複。
+
+不要直接 `git push`：這台電腦的歷史裡有不能公開的音檔，發布腳本只會放打包要用的檔案，音檔先加密。`AUDIO_KEY` 是解音檔的密碼，已經放好了。
+
+版號在 `export_presets.cfg` 的 `short_version`。
 
 上架前把 `scripts/ads_admob.gd` 的兩個測試廣告編號，和 `project.godot` 的 AdMob App ID（`admob/general/ios/app_id`，沒寫就是 Google 的測試編號）換成你的。
