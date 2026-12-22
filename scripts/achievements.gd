@@ -2,12 +2,14 @@ extends RefCounted
 ## 成就：清單、一局裡的計數、結算時看拿到哪幾個。不碰畫面、不碰檔案，模擬測試也呼叫它。
 ## 加一個成就：LIST 加一行，stat 用 finish() 裡算的名字，再到 tools/art/draw_badges.py 加同名的徽章圖。
 ## 門檻是照模擬玩家的結果訂的，量法見 tools/lab/achievement_rates.gd。
+## 有寫 "mode": "stomp" 的是踩怪連擊專用，另外算、另外一頁；沒寫的是原本玩法的。連續墜落沒有成就。
 
 const Rules := preload("res://scripts/rules/stairs_rules.gd")
 
 const EARLY_FLOOR := 5          # 「出師不利」：不到這一樓就掉一條命
 const NEAR_FLOORS := 3          # 「就差一點」：離紀錄幾樓以內
 const NEAR_MIN_BEST := 20       # 紀錄太低時差一點很容易，不算
+const POWER_KINDS := 6          # 休息層有幾種能力（寶石不算）
 
 ## tier：1 銅 2 銀 3 金。順序就是成就頁的排法（一排 3 個）
 const LIST := [
@@ -26,13 +28,30 @@ const LIST := [
 	{"id": "early", "name": "出師不利", "desc": "不到第 5 樓就掉一條命", "tier": 1, "stat": "early", "goal": 1},
 	{"id": "near", "name": "就差一點", "desc": "差 3 樓以內沒破紀錄", "tier": 1, "stat": "near", "goal": 1},
 	{"id": "total2000", "name": "腳很痠", "desc": "總共下了 2000 樓", "tier": 2, "stat": "total_floors", "goal": 2000},
+	{"id": "s_floor20", "mode": "stomp", "name": "中場休息", "desc": "下到第 20 樓的休息層", "tier": 1, "stat": "s_floor", "goal": 20},
+	{"id": "s_floor100", "mode": "stomp", "name": "越踩越深", "desc": "下到第 100 樓", "tier": 1, "stat": "s_floor", "goal": 100},
+	{"id": "s_floor200", "mode": "stomp", "name": "腳不沾地", "desc": "下到第 200 樓", "tier": 2, "stat": "s_floor", "goal": 200},
+	{"id": "s_floor300", "mode": "stomp", "name": "深不見底", "desc": "下到第 300 樓", "tier": 2, "stat": "s_floor", "goal": 300},
+	{"id": "s_floor500", "mode": "stomp", "name": "地球背面", "desc": "下到第 500 樓", "tier": 3, "stat": "s_floor", "goal": 500},
+	{"id": "s_clean", "mode": "stomp", "name": "毫髮無傷", "desc": "沒掉命，下到第 150 樓", "tier": 3, "stat": "s_clean", "goal": 150},
+	{"id": "s_chain3", "mode": "stomp", "name": "閃閃發光", "desc": "一串踩到 3 隻", "tier": 1, "stat": "s_chain", "goal": 3},
+	{"id": "s_chain7", "mode": "stomp", "name": "停不了腳", "desc": "一串踩到 7 隻", "tier": 2, "stat": "s_chain", "goal": 7},
+	{"id": "s_chain12", "mode": "stomp", "name": "空中飛人", "desc": "一串踩到 12 隻", "tier": 3, "stat": "s_chain", "goal": 12},
+	{"id": "s_smash", "mode": "stomp", "name": "尖刺剋星", "desc": "同一局踩碎 30 塊尖刺", "tier": 2, "stat": "s_smash", "goal": 30},
+	{"id": "s_run", "mode": "stomp", "name": "大掃除", "desc": "同一局踩死 50 隻怪物", "tier": 2, "stat": "s_run_kills", "goal": 50},
+	{"id": "s_kills", "mode": "stomp", "name": "怪物搬家", "desc": "總共踩死 1000 隻怪物", "tier": 3, "stat": "s_kills", "goal": 1000},
+	{"id": "s_max", "mode": "stomp", "name": "練到滿", "desc": "同一局拿到兩次一樣的能力", "tier": 1, "stat": "s_max", "goal": 1},
+	{"id": "s_all", "mode": "stomp", "name": "每種都要", "desc": "六種能力全部拿過", "tier": 2, "stat": "s_kinds", "goal": 6},
+	{"id": "s_lost", "mode": "stomp", "name": "太貪心了", "desc": "串到 3 隻，還沒落地就受傷", "tier": 1, "stat": "s_lost", "goal": 3},
 ]
 ## 會一局一局累積的，成就頁和「下一個成就」可以畫進度條
-const COUNTED := ["best", "total_kills", "total_floors"]
+const COUNTED := ["best", "total_kills", "total_floors", "s_floor", "s_kills", "s_kinds"]
 
 var _geared := false
 var _helmet_broke_at := -1
 var _hurt_at := -1               # 第一次掉命在幾樓
+var _chain := 0                  # 這一拍之前這一串有幾隻
+var _lost_chain := 0             # 沒領到就沒了的那串，最長幾隻
 
 
 ## 每一拍 rules.step() 之後呼叫
@@ -41,6 +60,10 @@ func watch(rules: Rules) -> void:
 		_geared = true
 	if _hurt_at < 0 and rules.hp_lost > 0 and rules.hp < Rules.LIVES:
 		_hurt_at = rules.floor_count()
+	if rules.stomp:
+		if rules.events.any(func(e): return e[0] == "lost"):
+			_lost_chain = maxi(_lost_chain, _chain)
+		_chain = rules.chain
 	if _helmet_broke_at < 0:
 		for e in rules.events:
 			if e[0] == "helmet":
@@ -63,18 +86,64 @@ func finish(rules: Rules, store: RefCounted) -> Dictionary:
 	v.bare_floor = f if rules.items_got == 0 else 0
 	v.early = int(_hurt_at >= 0 and _hurt_at < EARLY_FLOOR)
 	v.near = int(old_best >= NEAR_MIN_BEST and f <= old_best and old_best - f <= NEAR_FLOORS)
-	var got := []
-	for a in LIST:
-		if not store.got.has(a.id) and int(v[a.stat]) >= int(a.goal):
-			got.append(a.id)
-			store.got[a.id] = true
-			store.unseen[a.id] = true
+	var got := _award(store, v, "classic")
 	return {"floor": f, "old_best": old_best, "record": f > old_best, "kills": rules.kills, "items": rules.items_got,
 		"seconds": rules.tick / 60, "death": rules.death, "got": got}
 
 
+## 踩怪連擊的一局結束：更新這個玩法自己的累計，回傳剛拿到的成就 id
+func finish_stomp(rules: Rules, store: RefCounted) -> Array:
+	var f: int = rules.floor_count()
+	store.stomp.floor = maxi(store.stomp.floor, f)
+	store.stomp.kills += rules.kills
+	var top := 0
+	for id in POWER_KINDS:
+		top = maxi(top, rules.powers[id])
+		if rules.powers[id] > 0:
+			store.stomp.powers |= 1 << id
+	var v := stats(store)
+	v.s_clean = _hurt_at if _hurt_at >= 0 else f
+	v.s_chain = rules.best_chain
+	v.s_smash = rules.smashes
+	v.s_run_kills = rules.kills
+	v.s_max = int(top >= Rules.POWER_MAX)
+	v.s_lost = _lost_chain
+	return _award(store, v, "stomp")
+
+
+static func _award(store: RefCounted, v: Dictionary, mode: String) -> Array:
+	var got := []
+	for a in of(mode):
+		if not store.got.has(a.id) and int(v[a.stat]) >= int(a.goal):
+			got.append(a.id)
+			store.got[a.id] = true
+			store.unseen[a.id] = true
+	return got
+
+
+## 這個玩法看哪一頁成就：踩怪連擊有自己的，其他都看原本的
+static func page(mode: String) -> String:
+	return "stomp" if mode == "stomp" else "classic"
+
+
+static func of(mode: String) -> Array:
+	return LIST.filter(func(a): return a.get("mode", "classic") == page(mode))
+
+
+static func got_in(store: RefCounted, mode: String) -> int:
+	return of(mode).filter(func(a): return store.got.has(a.id)).size()
+
+
+static func unseen_in(store: RefCounted, mode: String) -> bool:
+	return of(mode).any(func(a): return store.unseen.has(a.id))
+
+
 static func stats(store: RefCounted) -> Dictionary:
-	return {"best": store.best, "total_kills": store.totals.kills, "total_floors": store.totals.floors}
+	var kinds := 0
+	for id in POWER_KINDS:
+		kinds += store.stomp.powers >> id & 1
+	return {"best": store.best, "total_kills": store.totals.kills, "total_floors": store.totals.floors,
+		"s_floor": store.stomp.floor, "s_kills": store.stomp.kills, "s_kinds": kinds}
 
 
 static func find(id: String) -> Dictionary:
@@ -89,7 +158,7 @@ static func next_goal(store: RefCounted) -> Dictionary:
 	var v := stats(store)
 	var pick := {}
 	var top := -1.0
-	for a in LIST:
+	for a in of("classic"):          # 踩怪連擊的結算頁沒位置放，不會來問
 		if store.got.has(a.id) or not a.stat in COUNTED:
 			continue
 		var share: float = float(v[a.stat]) / a.goal

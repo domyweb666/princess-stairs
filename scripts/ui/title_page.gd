@@ -85,8 +85,8 @@ func _draw() -> void:
 	buttons["badges"] = bar
 	_box(bar)
 	_pic(pics.cup, bar.position + Vector2(18, 21), PX)
-	_text("成就 %d/%d" % [store.got.size(), Ach.LIST.size()], bar.position.x + 69.0, bar.get_center().y - font.get_height(36) / 2.0, C_TEXT, 36, -1)
-	if not store.unseen.is_empty():
+	_text("成就 %d/%d" % [Ach.got_in(store, store.mode), Ach.of(store.mode).size()], bar.position.x + 69.0, bar.get_center().y - font.get_height(36) / 2.0, C_TEXT, 36, -1)
+	if Ach.unseen_in(store, store.mode):
 		draw_rect(Rect2(bar.end.x - 9.0, bar.position.y - 6.0, 15, 15), C_RED)
 	# 方向鍵和手：放在平台和成就按鈕中間
 	var room_top := stand_y + 48.0

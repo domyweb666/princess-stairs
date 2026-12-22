@@ -145,6 +145,8 @@ var ghosts: Array = []                 # 發光時的殘影：最近幾拍的世
 var hints := {}                        # 第一次玩才有的提示，講過就不再講
 var gem_run := 0                       # 連續吃到第幾顆，音越來越高
 var gem_run_t := 0.0
+var glow_heard := false                # 踩怪連擊：這一串的發光聲播過了
+var rest_heard := false                # 踩怪連擊：這個休息層的天花板停住聲播過了
 var smash_t := 0.0                    # 踩怪連擊：頭上「踩碎！」還要留多久
 var loot: Array = []                   # 領獎噴出來的寶石：{"p", "v", "t"}
 var rings: Array = []                  # 往外擴的圈：{"x", "y"（世界座標）, "r", "t"}
@@ -413,6 +415,8 @@ func _reset_world() -> void:
 	rings.clear()
 	smash_t = 0.0
 	gem_run_t = 0.0
+	glow_heard = false
+	rest_heard = rules.resting()
 	pickup_t = 0.0
 	heart_t = 0.0
 	last_milestone = floor_count / _milestone_every()
@@ -494,7 +498,7 @@ func _die() -> void:
 		result = Ach.new().finish(rules, Store.new())
 		result.merge({"old_best": store.best, "record": false, "got": []}, true)
 
-## 連續墜落、踩怪連擊只記最高分，不算樓層紀錄、不給成就（試玩中）
+## 連續墜落、踩怪連擊只記最高分，不算樓層紀錄。踩怪連擊有自己的一組成就
 func _finish_dive() -> void:
 	var old: int = store.top()
 	var count: bool = start_floor == 1
@@ -506,6 +510,7 @@ func _finish_dive() -> void:
 	if count:
 		if rules.stomp:
 			store.stomp_best = maxi(old, rules.score)
+			result.got = ach.finish_stomp(rules, store)
 		else:
 			store.dive_best = maxi(old, rules.score)
 		store.totals.games += 1        # 廣告看總局數
@@ -623,6 +628,9 @@ func _on_tap(at: Vector2) -> void:
 				_update_banner()
 			"cell":
 				audio.play("land")
+			"tab":
+				audio.play("land")
+				store.save()          # 翻到的那一頁也算看過了
 		return
 	if state == State.TITLE:
 		match title_page.button_at(at):
@@ -695,7 +703,7 @@ func _physics_process(_delta: float) -> void:
 	audio.slow(rules.clock_left > 0)
 	if rules.dive:
 		_track_ghosts()
-	else:
+	if not rules.dive or rules.stomp:
 		ach.watch(rules)
 	_handle_events()
 	_update_floor()
@@ -736,7 +744,8 @@ func _handle_events() -> void:
 				audio.play("gem", pow(2.0, mini(gem_run, 12) / 12.0))
 				_burst(Vector2(_sx(lv.gem_x[p]), _sy(lv.gem_y(p))), C_GEM, 4, 160.0, 0.0)
 			"life":
-				audio.play("milestone")
+				if not (rules.stomp and "power" in names):     # 能力的聲音優先
+					audio.play("milestone")
 				if not "power" in names:       # 同時拿到能力：字寫在能力說明下面
 					lbl_pickup.text = "%d 顆寶石！補一條命" % Rules.GEMS_PER_LIFE
 					pickup_t = 1.5
@@ -747,8 +756,14 @@ func _handle_events() -> void:
 				for x in range(lv.plat_left[p], lv.plat_right[p] + 1, TILE_W):
 					_burst(Vector2(_sx(x), _plat_y(p)), C_SPRING, 3, 260.0, 700.0, PX * 2)
 			"smash":
-				audio.play("break")
-				audio.play("stomp", 1.2)
+				if rules.stomp:
+					audio.play("crack")
+					audio.play("kick", 1.2)
+					if rules.chain >= Rules.STRING_GLOW:     # 「踩碎尖刺」能力踩的不算隻數，沒有音階
+						audio.note(rules.chain)
+				else:
+					audio.play("break")
+					audio.play("stomp", 1.2)
 				shake = 15.0
 				if rules.stomp:
 					smash_t = 0.5      # 跟著頭走，不會跟隻數疊在一起
@@ -761,14 +776,14 @@ func _handle_events() -> void:
 				var hit: bool = "blast" in names or "blast_mob" in names
 				rings.append({"x": lv.mob_x(p, rules.tick), "y": lv.mob_y[p] - Rules.BAT_H / 2, "r": 150.0 if hit else 54.0, "t": 0.0})
 				if hit:
-					audio.play("break", 0.8)
+					audio.play("blast")
 					shake = maxf(shake, 8.0)
 			"blast":
 				_spike_debris(p)
 			"blast_mob":
 				_stomp_fx(p)
 			"save":
-				audio.play("helmet_break")
+				audio.play("save")
 				shake = 12.0
 				rings.append({"x": rules.x, "y": rules.feet - Rules.BODY_H / 2, "r": 120.0, "t": 0.0})
 				lbl_pickup.text = "擋下來了！" + ("還能擋 %d 次" % p if p > 0 else "")
@@ -776,11 +791,17 @@ func _handle_events() -> void:
 			"rescue":
 				_burst(_player_screen() - Vector2(0, BODY_H / 2), C_ITEM, 14, 260.0, 0.0, PX * 2)
 			"stomp":
-				audio.play("stomp", pow(2.0, clampi(rules.chain - 1, 0, 12) / 12.0) if rules.stomp else 1.0)   # 一隻比一隻高
+				if rules.stomp and rules.chain > 0:     # 一隻比一隻高
+					audio.play("kick")
+					audio.note(rules.chain)
+				else:
+					audio.play("stomp")
 				_stomp_fx(p)
 			"bank":                    # [事件, 領到幾分, 踩了幾隻]
+				audio.play("bank_1" if e[2] < Rules.STRING_GLOW or "power" in names or "life" in names else "bank_2" if e[2] < 6 else "bank_3")
 				_bank_fx(p, e[2])
 			"lost":
+				audio.play("lost")
 				_pop("%d 分沒領到！" % p, C_LOST)
 			"item":
 				audio.play(ITEMS[lv.item_kind[p]].name)
@@ -793,6 +814,15 @@ func _handle_events() -> void:
 				lbl_pickup.text = "頭盔破了！"
 				pickup_t = 1.0
 				_burst(_player_screen() - Vector2(0, BODY_H), C_DUST, 12, 260.0, 900.0, PX * 2)
+	if rules.stomp:
+		var lit: bool = rules.chain >= Rules.STRING_GLOW
+		if lit and not glow_heard:
+			audio.play("glow")
+		glow_heard = lit
+		var calm: bool = rules.resting()
+		if calm and not rest_heard:
+			audio.play("rest")
+		rest_heard = calm
 	# 翻板翻開：角色已經走開時規則不會發 break 事件，所以碎屑看 is_broken，不看事件
 	for q in rules.fragile_at:
 		if rules.is_broken(q) and not broke_fx.has(q):
@@ -809,8 +839,8 @@ func _spike_debris(p: int) -> void:
 ## 休息層選到平台 p：另外兩塊碎掉，寫這個能力做什麼
 func _power_fx(p: int, id: int, level: int, life: bool) -> void:
 	var lv: Levels = rules.levels
-	audio.play("helmet")
-	audio.play("break")
+	audio.play("power_max" if level == Rules.POWER_MAX else "power")
+	audio.play("break")          # 另外兩塊碎掉
 	var k := _level_of(p)
 	for q in range(lv.plat_first[k], lv.plat_first[k] + lv.plat_count[k]):
 		if q == p:
@@ -835,9 +865,7 @@ func _bank_fx(points: int, count: int) -> void:
 	_pop("+%d 分" % points)
 	if not rules.resting():      # 休息層的字要留給能力說明
 		_hint("bank", "落地就領獎！")
-	audio.play("gem", pow(2.0, mini(count, 12) / 12.0))
 	if count >= Rules.STRING_GLOW:
-		audio.play("milestone")
 		shake = minf(4.0 + count, 12.0)
 		_burst(_player_screen(), C_GEM, 12, 300.0, 700.0, PX * 2)
 	for i in mini(count, LOOT_MAX):
@@ -875,7 +903,8 @@ func _update_floor() -> void:
 		audio.play("milestone")
 	elif floor_count / _milestone_every() > last_milestone:
 		_show_banner("%d 樓！" % (floor_count / _milestone_every() * _milestone_every()))
-		audio.play("milestone")
+		if not rules.events.any(func(e): return e[0] == "power"):     # 剛好拿到能力：讓能力的聲音先講
+			audio.play("milestone")
 	last_milestone = floor_count / _milestone_every()
 
 func _process(delta: float) -> void:

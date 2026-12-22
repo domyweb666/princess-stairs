@@ -8,10 +8,12 @@ const KIND_NAMES := ["normal", "spike", "left", "right", "fragile", "spring"]
 const FLOOR_LEVEL_MS: int = 300          # 一次常常掉兩三層，一層 300 ms 大約是每次落地有 0.6 到 0.9 秒看路、走位
 const FLOOR_PLAT_W: int = 120               # 規格：最窄 5 格、最寬 7 格
 const CEIL_PLAT_W: int = 168
+const CEIL_SPIKE_W: int = 312              # 尖刺最寬 13 格：整層 28 格，兩邊還有得閃
 
 var version: int = 0
 var level_ms: PackedInt64Array = []        # 攤平的 [層, 值, 層, 值...]
 var plat_w_px: PackedInt64Array = []        # 平台寬度（落點容錯），生成時四捨五入到整格
+var spike_w_px: PackedInt64Array = []       # 尖刺平台的寬度，要比一般平台寬才寫；沒寫就跟 plat_w_px 一樣
 var kind_weight: Array[PackedInt64Array] = []   # 每種平台一條權重曲線，順序跟 KIND_NAMES 一樣；沒寫就是 0
 var bat_permille: PackedInt64Array = []      # 這層上方有蝙蝠的機率；沒寫就是 0
 var slime_permille: PackedInt64Array = []    # 這層是一般平台時放史萊姆的機率；沒寫就是 0
@@ -48,6 +50,7 @@ func _read(d: Dictionary) -> void:
 	stomp = dive and d.get("stomp", false) == true
 	level_ms = _read_curve(d, "level_ms", FLOOR_LEVEL_MS, 100000)
 	plat_w_px = _read_curve(d, "plat_w_px", FLOOR_PLAT_W, CEIL_PLAT_W)
+	spike_w_px = _read_curve(d, "spike_w_px", FLOOR_PLAT_W, CEIL_SPIKE_W) if d.has("spike_w_px") else plat_w_px
 	bat_permille = _read_curve(d, "bat_permille", 0, 1000) if d.has("bat_permille") else PackedInt64Array([0, 0])
 	slime_permille = _read_curve(d, "slime_permille", 0, 1000) if d.has("slime_permille") else PackedInt64Array([0, 0])
 	item_permille = _read_curve(d, "item_permille", 0, 1000) if d.has("item_permille") else PackedInt64Array([0, 0])
@@ -119,6 +122,10 @@ func get_level_ms(level: int) -> int:
 
 func get_plat_w(level: int) -> int:
 	return lerp_table(plat_w_px, level)
+
+
+func get_spike_w(level: int) -> int:
+	return lerp_table(spike_w_px, level)
 
 
 func get_kind_weights(level: int) -> PackedInt64Array:

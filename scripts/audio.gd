@@ -24,6 +24,20 @@ const SFX := {
 	"spring": [["spring"], -3.0],
 	"break": [["break"], -1.0],
 	"gem": [["gem"], -9.0],               # 自己合成的，tools/audio/make_gem.py
+	# 以下只有踩怪連擊用。有音階的是合成的（tools/audio/make_stomp.py），改音量後跑它的 --candidates 看疊起來多大聲
+	"kick": [["stomp"], -4.0],            # 踩怪的悶響，上面疊一個 note
+	"note": [["note_1", "note_2", "note_3", "note_4", "note_5", "note_6", "note_7", "note_8", "note_9", "note_10"], -8.5],   # 一串的第幾隻，用 note() 播
+	"glow": [["glow"], -4.0],
+	"crack": [["crack"], 1.5],           # 踩碎尖刺
+	"blast": [["blast"], -3.5],
+	"bank_1": [["bank_1"], -8.0],         # 領 1 到 2 隻
+	"bank_2": [["bank_2"], -5.0],         # 3 到 5 隻
+	"bank_3": [["bank_3"], -5.0],         # 6 隻以上
+	"lost": [["lost"], -12.0],
+	"power": [["power"], -1.0],
+	"power_max": [["power_max"], 1.5],
+	"save": [["save"], 2.0],             # 自動彈開天花板
+	"rest": [["rest"], -8.0],             # 天花板停住
 }
 
 var music_on := true
@@ -105,6 +119,14 @@ func play(key: String, pitch: float = 1.0) -> void:
 	list[_turn[key]].pitch_scale = pitch
 	list[_turn[key]].play()
 	_turn[key] = (_turn[key] + 1) % list.size()
+
+
+## 踩怪連擊：這一串的第 n 隻，音階一格一格往上，超過 10 隻停在最高
+func note(n: int) -> void:
+	if not sfx_on or _held:
+		return
+	var list: Array = _sfx.note
+	list[clampi(n, 1, list.size()) - 1].play()
 
 
 func _apply_music() -> void:

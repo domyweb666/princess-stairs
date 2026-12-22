@@ -229,13 +229,14 @@ func _make_level(level: int) -> void:
 		_make_pad(level, is_rest(level - 1))
 		return
 	var rng: Rng = Rng.new(_run_seed, LEVEL_STREAM * 1000000 + level)
-	var w: int = maxi((table.get_plat_w(level) * SUB + CELL_W / 2) / CELL_W, 1)
 	var kind: int = _pick_kind(level, rng)
+	var w: int = maxi(((table.get_spike_w(level) if kind == Kind.SPIKE else table.get_plat_w(level)) * SUB + CELL_W / 2) / CELL_W, 1)
 	var c0: int = (CELL_COUNT - w) / 2
 	if level > 0:
 		c0 = _pick_cell(level, kind, w, rng)
 		if c0 < 0:                       # 這種尖刺怎麼擺都會堵死（實際沒遇過）：改放一般平台
 			kind = Kind.NORMAL
+			w = maxi((table.get_plat_w(level) * SUB + CELL_W / 2) / CELL_W, 1)
 			c0 = maxi(_scan_cell(kind, w), 0)
 	var l: int = c0 * CELL_W
 	var r: int = l + w * CELL_W

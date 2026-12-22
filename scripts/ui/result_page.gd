@@ -1,7 +1,7 @@
 extends "res://scripts/ui/pixel_page.gd"
 ## 結算頁。平常版：公主坐在地上冒星星，告訴你離紀錄還差幾樓。破紀錄版：金色大字、公主跳起來、灑紙片。
 ## 下半部是這局拿到的成就；沒有的話放「下一個成就」的進度。
-## 連續墜落的局（run.dive）比的是分數，下半部換成這局的精彩數字。
+## 連續墜落的局（run.dive）比的是分數，下半部換成這局的精彩數字；踩怪連擊拿到成就時，成就在上、精彩數字縮成一排。
 ## 動畫走完大約 2 秒，點畫面任何地方可以直接跳到最後；按鈕 0.4 秒後就能按。
 
 const PowerArt := preload("res://scripts/ui/power_art.gd")
@@ -124,13 +124,18 @@ func _draw() -> void:
 	_draw_stage(y + 141.0)
 	_draw_score(y + 345.0)
 	var foot := _foot()
-	if _dive():
+	if _dive() and not run.got.is_empty():
+		_draw_stomp_got(y + 654.0)
+	elif _dive():
 		_draw_highlights(y + 654.0)
 	else:
 		_draw_cards(y + 654.0, foot - 216.0)
-	var got_all: int = store.got.size()
 	_button("retry", Rect2(MARGIN, _snap(foot - 198.0), W - MARGIN * 2, 108), "再玩一次", true)
-	_button("badges", Rect2(MARGIN, _snap(foot - 72.0), W - MARGIN * 2, 72), "看成就　%d / %d" % [got_all, Ach.LIST.size()], false)
+	_button("badges", Rect2(MARGIN, _snap(foot - 72.0), W - MARGIN * 2, 72), "看成就　%d / %d" % [Ach.got_in(store, _mode()), Ach.of(_mode()).size()], false)
+
+
+func _mode() -> String:
+	return "stomp" if run.get("stomp", false) else "classic"
 
 
 func _dive() -> bool:
@@ -214,14 +219,32 @@ func _draw_highlights(y: float) -> void:
 		_draw_powers(powers, y)
 	else:
 		_text("這局的精彩", W / 2, y, C_DIM)
-	var cell := Vector2((W - MARGIN * 2 - CARD_GAP * 2) / 2.0, CARD_H)
 	var list := [["最高連續", run.chain], ["一次最深", run.fall], ["寶石", run.gems], ["撞碎", run.smashed]]
 	if run.get("stomp", false):
 		list = [["最長一串", run.chain], ["一次最多", run.pot], ["寶石", run.gems], ["踩碎", run.smashed]]
+	_draw_numbers(list, y + 48.0)
+
+
+## 踩怪連擊拿到成就：一張卡（好幾個就輪流）＋一排精彩數字
+func _draw_stomp_got(y: float) -> void:
+	var total: int = run.got.size()
+	_text("拿到成就！" if total == 1 else "拿到 %d 個成就！" % total, W / 2, y, C_GOLD)
+	var shown := _cards_now()
+	if shown > 0:
+		var now := shown - 1
+		if is_settled():
+			now = int((t - CARDS_FROM - CARD_EVERY * total) / SPOTLIGHT) % total
+		var a: Dictionary = Ach.find(run.got[now])
+		_draw_card(a, y + 48.0, badge_tex[a.id], a.desc, C_GOLD)
+	_draw_numbers([["最長一串", run.chain], ["一次最多", run.pot]], y + 48.0 + CARD_H + CARD_GAP)
+
+
+func _draw_numbers(list: Array, y: float) -> void:
+	var cell := Vector2((W - MARGIN * 2 - CARD_GAP * 2) / 2.0, CARD_H)
 	for i in list.size():
 		if t < CARDS_FROM + i * 0.12:
 			return
-		var r := Rect2(Vector2(MARGIN + (i % 2) * (cell.x + CARD_GAP * 2), y + 48.0 + (i / 2) * (CARD_H + CARD_GAP)), cell)
+		var r := Rect2(Vector2(MARGIN + (i % 2) * (cell.x + CARD_GAP * 2), y + (i / 2) * (CARD_H + CARD_GAP)), cell)
 		_box(r, C_LOW)
 		var s := str(list[i][1])
 		var px := 72 if text_w(s, 72) <= cell.x - 36.0 - text_w(list[i][0]) - 12.0 else 36
@@ -278,7 +301,8 @@ func _draw_row(y: float, shown: int) -> void:
 func _draw_next(y: float) -> void:
 	var a: Dictionary = Ach.next_goal(store)
 	if a.is_empty():
-		_text("成就全部拿完了！" if store.got.size() == Ach.LIST.size() else "還有 %d 個成就沒拿到" % (Ach.LIST.size() - store.got.size()), W / 2, y + 48.0, C_GOLD)
+		var rest := Ach.of("classic").size() - Ach.got_in(store, "classic")
+		_text("成就全部拿完了！" if rest == 0 else "還有 %d 個成就沒拿到" % rest, W / 2, y + 48.0, C_GOLD)
 		return
 	_text("下一個成就", W / 2, y, C_DIM)
 	var now: int = Ach.stats(store)[a.stat]

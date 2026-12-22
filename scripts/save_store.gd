@@ -13,6 +13,7 @@ var stomp_best := 0              # 踩怪連擊的最高分
 var music_on := true
 var sfx_on := true
 var totals := {"games": 0, "floors": 0, "kills": 0}
+var stomp := {"floor": 0, "kills": 0, "powers": 0}     # 踩怪連擊自己的累計，算成就用；powers 是拿過哪幾種能力（一種一個位元）
 var ad_rounds := 0               # 離上一次全螢幕廣告玩了幾局
 var got := {}                    # 拿到的成就 id -> true
 var unseen := {}                 # 拿到了、還沒在成就頁看過的
@@ -50,6 +51,8 @@ func load_file(known_ids: Array) -> void:
 	sfx_on = _flag(cf, "sound", "sfx")
 	for key in totals:
 		totals[key] = _num(cf, "totals", key)
+	for key in stomp:
+		stomp[key] = _num(cf, "stomp", key)
 	ad_rounds = _num(cf, "ads", "rounds")
 	for id in known_ids:
 		if cf.get_value("got", id, false) is bool and cf.get_value("got", id, false):
@@ -80,6 +83,8 @@ func save() -> void:
 	cf.set_value("sound", "sfx", sfx_on)
 	for key in totals:
 		cf.set_value("totals", key, totals[key])
+	for key in stomp:
+		cf.set_value("stomp", key, stomp[key])
 	cf.set_value("ads", "rounds", ad_rounds)
 	for id in got:
 		cf.set_value("got", id, true)
