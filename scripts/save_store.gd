@@ -6,6 +6,8 @@ const PATH := "user://save.cfg"
 const NUM_MAX := 1000000000     # 超過這個數字只可能是檔案被改過
 
 var best := 0
+var dive := true                 # 目前選的玩法：true 連續墜落、false 原本
+var dive_best := 0               # 連續墜落的最高分
 var music_on := true
 var sfx_on := true
 var totals := {"games": 0, "floors": 0, "kills": 0}
@@ -35,6 +37,8 @@ func load_file(known_ids: Array) -> void:
 		problem = "存檔壞掉了，紀錄從 0 開始"
 		return
 	best = _num(cf, "game", "best")
+	dive = _flag(cf, "game", "dive")
+	dive_best = _num(cf, "game", "dive_best")
 	music_on = _flag(cf, "sound", "music")
 	sfx_on = _flag(cf, "sound", "sfx")
 	for key in totals:
@@ -52,6 +56,8 @@ func save() -> void:
 		return
 	var cf := ConfigFile.new()
 	cf.set_value("game", "best", best)
+	cf.set_value("game", "dive", dive)
+	cf.set_value("game", "dive_best", dive_best)
 	cf.set_value("sound", "music", music_on)
 	cf.set_value("sound", "sfx", sfx_on)
 	for key in totals:

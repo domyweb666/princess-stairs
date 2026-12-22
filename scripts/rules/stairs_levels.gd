@@ -40,6 +40,14 @@ const TRIES: int = 60                   # 位置重抽幾次還不合格，才�
 const LEVEL_STREAM: int = 11
 const MOB_STREAM: int = 12              # 怪物、道具各用自己的亂數流
 const ITEM_STREAM: int = 13
+const GEM_STREAM: int = 14
+# 寶石路線（連續墜落玩法）：從一塊安全平台的邊緣往下，貼著尖刺閃過中間幾層，最後一定砸在某塊平台上
+const TRAIL_MIN: int = 4                # 最少掉幾層才砸得到東西：跟 stairs_rules.gd 的 GLOW_LAYERS + 1 一樣，跟著吃就會發光
+const TRAIL_MAX: int = 8
+const TRAIL_SPREAD: int = 4             # 想掉幾層從 TRAIL_MIN 起隨機加 0 到 3，排不出那麼長就用最短的
+const TRAIL_CLEAR: int = FOOT_HALF + 12 * SUB   # 路線離平台側面多近
+const WALL_OPEN: int = 4                # 貼著牆最多幾層沒東西擋：不然一直按同一邊就能一路掉下去
+const GEM_UP: int = 80 * SUB            # 每層兩顆：一顆在平台高度，一顆在上面這麼高
 const SLIME_HALF_W: int = 18 * SUB
 const SLIME_FREE: int = 3 * CELL_W      # 史萊姆只在平台一側來回走，另一側空這麼寬給人落腳和離開
 const BAT_ABOVE: int = 60 * SUB         # 蝙蝠腳底離這層平台多高：站著的人碰不到，掉下來的人會碰到
@@ -63,6 +71,7 @@ var mob_phase: PackedInt64Array = []
 var item_kind: PackedInt64Array = []
 var item_x: PackedInt64Array = []
 var item_y: PackedInt64Array = []       # 中心世界 y
+var gem_x: PackedInt64Array = []        # 每層兩顆：第 k 層的在 k * 2（上面那顆）和 k * 2 + 1，-1 = 沒有
 var fallback_count: int = 0             # 重抽 TRIES 次都不合格、改用掃描找位置的次數
 
 var _run_seed: int = 0
@@ -72,6 +81,7 @@ enum { CROSS, CLEAR }
 var _walk: Array = _time_fall(0)        # 走出去、翻板打開
 var _bounce: Array = _time_fall(-SPRING_VY)   # 從彈簧彈出去：落回彈簧高度時已經有速度，比較快
 var _fly: Array = _walk                 # 上一塊安全平台適用哪一張
+var _trail_from: int = 1                # 下一條寶石路線最早從第幾層開始
 var _spike_run: int = 0                 # 上一塊安全平台之後已經連幾層尖刺
 # 活路區間。外層每一項都要走得通（翻板的左端、右端各算一項），內層是 [最左, 最右]、有一段走得通就行
 var _routes: Array = []
@@ -146,6 +156,9 @@ func _make_level(level: int) -> void:
 	plat_right.append(r)
 	plat_kind.append(kind)
 	var exit_side: int = _add_mob_and_item(level, l, r, kind)
+	gem_x.append_array([-1, -1])
+	if table.dive and level >= TRAIL_MAX:
+		_plan_trail(level - TRAIL_MAX)
 	if kind == Kind.SPIKE:
 		_spike_run += 1
 		for i in _routes.size():
@@ -173,12 +186,31 @@ func _pick_kind(level: int, rng: Rng) -> int:
 
 
 func _pick_cell(level: int, kind: int, w: int, rng: Rng) -> int:
+	if table.dive:
+		var walls := [0, CELL_COUNT - w]
+		if _open_run(level, false) > _open_run(level, true):
+			walls.reverse()
+		for c0 in walls:
+			if _open_run(level, c0 == 0) >= WALL_OPEN and _passable(kind, c0 * CELL_W, (c0 + w) * CELL_W) \
+					and not _scrapes_side(level, c0 * CELL_W, (c0 + w) * CELL_W):
+				return c0
 	for i in TRIES:
 		var c0: int = int(rng.next_u32() % (CELL_COUNT - w + 1))
 		if _passable(kind, c0 * CELL_W, (c0 + w) * CELL_W) and not _scrapes_side(level, c0 * CELL_W, (c0 + w) * CELL_W):
 			return c0
 	fallback_count += 1
 	return _scan_cell(kind, w)
+
+
+## 貼著左牆（或右牆）直直往下，已經連幾層沒有平台擋
+func _open_run(level: int, left: bool) -> int:
+	var n: int = 0
+	while n < level:
+		var p: int = plat_first[level - 1 - n]
+		if plat_left[p] - FOOT_HALF <= PLAYER_HALF_W if left else plat_right[p] + FOOT_HALF >= WORLD_W - PLAYER_HALF_W:
+			break
+		n += 1
+	return n
 
 
 func _scan_cell(kind: int, w: int) -> int:
@@ -332,6 +364,66 @@ func _add_item(level: int, kind: int, x: int) -> void:
 	item_kind.append(kind)
 	item_x.append(x)
 	item_y.append(level_y(level) - ITEM_ABOVE)
+
+
+func gem_y(id: int) -> int:
+	return level_y(id / 2) - (GEM_UP if id % 2 == 0 else 0) - BODY_H / 2
+
+
+## 下面 TRAIL_MAX 層都生好了，才決定第 k 層要不要排一條路線
+func _plan_trail(k: int) -> void:
+	if k < _trail_from or plat_kind[k] == Kind.SPIKE or mob_kind[k] == Mob.SLIME:
+		return
+	var rng: Rng = Rng.new(_run_seed, GEM_STREAM * 1000000 + k)
+	if int(rng.next_u32() % 1000) >= table.get_gem(k):
+		return
+	var sides := [-1, 1] if rng.next_u32() % 2 == 0 else [1, -1]
+	var want: int = TRAIL_MIN + int(rng.next_u32() % TRAIL_SPREAD)
+	for plan in [[sides[0], want], [sides[1], want], [sides[0], TRAIL_MIN], [sides[1], TRAIL_MIN]]:
+		var side: int = plan[0]
+		var x0: int = plat_left[k] - TRAIL_CLEAR if side < 0 else plat_right[k] + TRAIL_CLEAR
+		if x0 < PLAYER_HALF_W or x0 > WORLD_W - PLAYER_HALF_W:
+			continue
+		var xs: PackedInt64Array = [x0]
+		if _trail_step(k, xs, rng, plan[1]):
+			for n in range(1, xs.size()):
+				gem_x[(k + n) * 2] = xs[n - 1] + (xs[n] - xs[n - 1]) / 2
+				gem_x[(k + n) * 2 + 1] = xs[n]
+			gem_x[(k + xs.size() - 1) * 2 + 1] = -1       # 最後一層是砸下去的平台，那顆不放
+			_trail_from = k + xs.size() - 1
+			return
+
+
+## xs 是到目前為止每層高度的 x，往下一層一層試；試得到底就回 true，xs 留著整條
+func _trail_step(k: int, xs: PackedInt64Array, rng: Rng, least: int) -> bool:
+	var n: int = xs.size()
+	if n > TRAIL_MAX:
+		return false
+	var x: int = xs[n - 1]
+	var t: int = _walk[CROSS][n] - _walk[CROSS][n - 1] if n <= MAX_SPIKE_RUN + 1 else 8
+	var far: int = MOVE * t * 7 / 10            # 留三成餘地，不用一路壓死方向鍵
+	var l: int = plat_left[k + n]
+	var r: int = plat_right[k + n]
+	if n >= least and x + far >= l and x - far <= r:
+		xs.append(clampi(x, l + mini(far, (r - l) / 2), r - mini(far, (r - l) / 2)) if x < l or x > r else x)
+		return true
+	var tries: PackedInt64Array = [l - TRAIL_CLEAR, r + TRAIL_CLEAR]     # 貼著側面過
+	if plat_kind[k + n] != Kind.SPIKE:
+		tries = [x, x - far, x + far]             # 不是尖刺就不用貼
+		if rng.next_u32() % 2 == 0:
+			tries = [x + far, x, x - far]
+	elif absi(tries[1] - x) < absi(tries[0] - x):
+		tries = [tries[1], tries[0]]
+	tries.append(x)
+	for want in tries:
+		var to: int = clampi(want, maxi(x - far, PLAYER_HALF_W), mini(x + far, WORLD_W - PLAYER_HALF_W))
+		if to > l - TRAIL_CLEAR and to < r + TRAIL_CLEAR:
+			continue
+		xs.append(to)
+		if _trail_step(k, xs, rng, least):
+			return true
+		xs.resize(n)
+	return false
 
 
 func _pick_item(irng: Rng) -> int:

@@ -1,6 +1,7 @@
 extends "res://scripts/ui/pixel_page.gd"
 ## 結算頁。平常版：公主坐在地上冒星星，告訴你離紀錄還差幾樓。破紀錄版：金色大字、公主跳起來、灑紙片。
 ## 下半部是這局拿到的成就；沒有的話放「下一個成就」的進度。
+## 連續墜落的局（run.dive）比的是分數，下半部換成這局的精彩數字。
 ## 動畫走完大約 2 秒，點畫面任何地方可以直接跳到最後；按鈕 0.4 秒後就能按。
 
 signal cue(sound: String)        # 該播哪個音效（main.gd 接去播）
@@ -119,10 +120,26 @@ func _draw() -> void:
 	_draw_stage(y + 141.0)
 	_draw_score(y + 345.0)
 	var foot := _foot()
-	_draw_cards(y + 654.0, foot - 216.0)
+	if _dive():
+		_draw_highlights(y + 654.0)
+	else:
+		_draw_cards(y + 654.0, foot - 216.0)
 	var got_all: int = store.got.size()
 	_button("retry", Rect2(MARGIN, _snap(foot - 198.0), W - MARGIN * 2, 108), "再玩一次", true)
 	_button("badges", Rect2(MARGIN, _snap(foot - 72.0), W - MARGIN * 2, 72), "看成就　%d / %d" % [got_all, Ach.LIST.size()], false)
+
+
+func _dive() -> bool:
+	return run.get("dive", false)
+
+
+## 這一局拿來比紀錄的數字：連續墜落看分數，原本的玩法看樓層
+func _value() -> int:
+	return run.score if _dive() else run.floor
+
+
+func _unit() -> String:
+	return "分" if _dive() else "樓"
 
 
 func _draw_heading(y: float) -> void:
@@ -130,7 +147,7 @@ func _draw_heading(y: float) -> void:
 		var first: bool = run.old_best == 0
 		_text("第一筆紀錄！" if first else "新紀錄！", W / 2, y, C_GOLD if int(t * 4.0) % 2 == 0 or t > 3.0 else C_TEXT, 72)
 	else:
-		_text("到第 %d 樓了！" % run.floor, W / 2, y, C_TEXT, 72)
+		_text(("拿到 %d 分！" if _dive() else "到第 %d 樓了！") % _value(), W / 2, y, C_TEXT, 72)
 	_text(cause, W / 2, y + 90.0, C_DIM)
 
 
@@ -161,25 +178,45 @@ func _draw_score(y: float) -> void:
 	var left := r.position.x + r.size.x * 0.25
 	var right := r.position.x + r.size.x * 0.75
 	_text("這一局", left, y + 21.0, C_DIM)
-	_text(str(int(round(run.floor * share))), left, y + 63.0, C_GOLD if run.record else C_TEXT, 72)
-	_text("原本紀錄" if run.record else "最高紀錄", right, y + 21.0, C_DIM)
+	_text(str(int(round(_value() * share))), left, y + 63.0, C_GOLD if run.record else C_TEXT, 72)
+	_text("原本紀錄" if run.record else ("最高分" if _dive() else "最高紀錄"), right, y + 21.0, C_DIM)
 	_text(str(run.old_best), right, y + 63.0, C_TEXT, 72)
 	var bar := Rect2(r.position.x + 30.0, y + 159.0, r.size.x - 60.0, 12.0)
 	if run.record:
 		_bar(bar, share, C_BAR)
 	else:
-		_bar(bar, share * run.floor / maxf(run.old_best, 1.0), C_BAR)
+		_bar(bar, share * _value() / maxf(run.old_best, 1.0), C_BAR)
 	if share >= 1.0:
 		_text(_gap_text(), W / 2, y + 183.0, C_GOLD if run.record else C_TEXT)
-	_text("撐了 %d 秒　踩死 %d　道具 %d" % [run.seconds, run.kills, run.items], W / 2, y + 231.0, C_DIM)
+	var foot_note := "第 %d 樓　撐了 %d 秒　踩死 %d" % [run.floor, run.seconds, run.kills] if _dive() \
+		else "撐了 %d 秒　踩死 %d　道具 %d" % [run.seconds, run.kills, run.items]
+	_text(foot_note, W / 2, y + 231.0, C_DIM)
 
 
 func _gap_text() -> String:
 	if run.record:
-		return "下次要超過 %d 樓" % run.floor if run.old_best == 0 else "比原本多了 %d 樓" % (run.floor - run.old_best)
-	if run.floor == run.old_best:
-		return "跟紀錄一樣，就差 1 樓！"
-	return "再 %d 樓就破紀錄" % (run.old_best - run.floor + 1)
+		return "下次要超過 %d %s" % [_value(), _unit()] if run.old_best == 0 else "比原本多了 %d %s" % [_value() - run.old_best, _unit()]
+	if _value() == run.old_best:
+		return "跟紀錄一樣，就差 1 %s！" % _unit()
+	return "再 %d %s就破紀錄" % [run.old_best - _value() + 1, _unit()]
+
+
+## 連續墜落：最高連續、一次最深、寶石、撞碎，兩排兩格，一格一格跳出來
+func _draw_highlights(y: float) -> void:
+	if t < COUNT_TO:
+		return
+	_text("這局的精彩", W / 2, y, C_DIM)
+	var cell := Vector2((W - MARGIN * 2 - CARD_GAP * 2) / 2.0, CARD_H)
+	var list := [["最高連續", run.chain], ["一次最深", run.fall], ["寶石", run.gems], ["撞碎", run.smashed]]
+	for i in list.size():
+		if t < CARDS_FROM + i * 0.12:
+			return
+		var r := Rect2(Vector2(MARGIN + (i % 2) * (cell.x + CARD_GAP * 2), y + 48.0 + (i / 2) * (CARD_H + CARD_GAP)), cell)
+		_box(r, C_LOW)
+		var s := str(list[i][1])
+		var px := 72 if text_w(s, 72) <= cell.x - 36.0 - text_w(list[i][0]) - 12.0 else 36
+		_text(list[i][0], r.position.x + 18.0, r.get_center().y - font.get_height(36) / 2.0, C_DIM, 36, -1)
+		_text(s, r.end.x - 18.0, r.get_center().y - font.get_height(px) / 2.0, C_TEXT, px, 1)
 
 
 func _draw_cards(y: float, bottom: float) -> void:

@@ -25,11 +25,14 @@ const SUPPORT_MARGIN: int = FOOT_HALF   # 角色中心超出平台邊緣多少�
 const SLAB_H: int = Levels.SLAB_H       # 平台石座多厚，掉落時身體側面會被擋住、不會穿進去
 const LIVES: int = 3                    # 三條命，不會補（多米 2026-12-20：要有容錯；以前是一碰就死）
 const INVULN_TICKS: int = 90            # 掉一條命後無敵 1.5 秒，夠走下尖刺
-const BREATHER_TICKS: int = 90          # 掉一條命後捲動慢下來 1.5 秒，不然卡在天花板下會連掉三條
+const BREATHER_TICKS: int = 90          # 掉一條命後捲動慢下來 1.5 秒，給人看清楚位置
 const BREATHER_PERMILLE: int = 250      # 這段時間的捲動速度（千分之幾）
 const RESCUE_DEPTH: int = PLAY_H * 35 / 100   # 掉出畫面底還有命：從畫面這個高度往下找一塊安全平台放回來
+const KNOCK_DEPTH: int = PLAY_H * 45 / 100    # 撞到天花板尖刺：往下彈到這個高度以下的安全平台，不然馬上又被刺到（多米 2026-12-22）
+const DIVE_KNOCK: int = Levels.GAP_Y * 2      # 連續墜落玩法：往下彈至少兩層
+const KNOCK_VY: int = VY_MAX            # 往下彈多快
+const KNOCK_MARGIN: int = 36 * SUB      # 落點離平台邊緣至少多遠
 const FRAGILE_TICKS: int = 21           # 翻板踩上去 0.35 秒翻開
-const IGNORE_TICKS: int = 24
 const GEN_AHEAD: int = 2
 # 怪物：碰到就死；往下掉、腳還在怪物中線以上就算踩到，踩死後小彈一下
 const STOMP_VY: int = -104              # 約彈高 42 px
@@ -44,6 +47,21 @@ const CLOCK_TICKS: int = 300            # 時鐘：5 秒捲動減半
 const BOOTS_TICKS: int = 300            # 鐵靴：5 秒踩尖刺沒事、碰到怪物就踩死
 const BOOTS_GRACE: int = 45             # 鐵靴到期後的緩衝，免得剛好站在尖刺上就死
 const HELMET_INVULN: int = 75           # 頭盔擋掉一次後無敵多久
+# 連續墜落玩法（table.dive）：畫面跟著人往下，天花板自己追；一口氣掉過 GLOW_LAYERS 層就發光，
+# 發光時落地會把天花板震退、碰到尖刺和怪物會撞碎
+const DIVE_VIEW: int = PLAY_H * 35 / 100      # 人停在畫面多高，下面留給人看路
+const DIVE_FOLLOW: int = 8                    # 畫面每拍追上差距的幾分之一：掉越快，前方看到的越少
+const CEIL_FAR: int = Levels.FIRST_Y          # 天花板最多被甩開多遠
+const SLAM_PUSH: int = 260 * SUB              # 發光落地把天花板震退多遠
+const GLOW_LAYERS: int = 3
+const RUSH_GAIN: int = 16                     # 發光之後每多掉一層，最高速度再快多少
+const RUSH_MAX: int = 380                     # 約 1425 px/s
+const SMASH_VY: int = -72                     # 撞碎尖刺後往上頓一下，夠看清楚下一層
+const FREEZE_TICKS: int = 4                   # 撞碎那一下停格
+const CHAIN_TICKS: int = 75                   # 站在平台上多久沒再跳，連續就斷
+const CHAIN_MAX: int = 9                      # 加倍最多 1 + 9 = 10 倍
+const KILL_SCORE: int = 5
+const GEMS_PER_LIFE: int = 50                 # 每 50 顆補一條命，滿血就換成分數
 
 var levels: Levels
 var tick: int = 0
@@ -56,8 +74,8 @@ var on_plat: int = -1
 var on_level: int = 0
 var hp: int = LIVES                     # 剩幾條命
 var invuln: int = 0
-var ignore_plat: int = -1
-var ignore_left: int = 0
+var knock_level: int = -1               # 正在被天花板彈下去，要落在第幾層（-1 = 沒有）
+var knock_x: int = 0
 var death: int = Death.NONE
 var last_hurt: int = Death.NONE
 var hp_lost: int = 0
@@ -70,6 +88,21 @@ var helmet: bool = false
 var clock_left: int = 0
 var boots_left: int = 0
 var breather_left: int = 0
+var dive: bool = false
+var ceil_y: int = 0                     # 天花板在世界的哪裡；原本玩法永遠等於 camera_y
+var deepest: int = 0                    # 到過第幾層
+var fall_n: int = 0                     # 這次墜落已經穿過幾層，GLOW_LAYERS 以上就發光
+var drop_n: int = 0                     # 上次站著到現在總共掉幾層（撞碎不歸零），給紀錄用
+var chain: int = 0
+var chain_left: int = 0
+var best_chain: int = 0
+var best_fall: int = 0
+var score: int = 0
+var gems: int = 0
+var smashes: int = 0
+var freeze_left: int = 0
+var smashed: Dictionary = {}            # 平台編號 -> true
+var gem_taken: Dictionary = {}          # 寶石編號 -> true
 var side_plat: int = -1                 # 這一拍身體側面被哪塊平台擋住（-1 = 沒有），量手感用
 var events: Array = []                  # 這一拍發生的事，給畫面做特效；模擬不用看
 
@@ -86,6 +119,9 @@ func _init(shared_levels: Levels, start_level: int = 0) -> void:
 	on_plat = levels.plat_first[start_level]
 	x = levels.plat_center(on_plat)
 	feet = levels.level_y(start_level)
+	dive = levels.table.dive
+	ceil_y = camera_y
+	deepest = start_level
 	_ensure_generated()
 
 
@@ -102,8 +138,8 @@ func clone() -> RefCounted:
 	c.on_level = on_level
 	c.hp = hp
 	c.invuln = invuln
-	c.ignore_plat = ignore_plat
-	c.ignore_left = ignore_left
+	c.knock_level = knock_level
+	c.knock_x = knock_x
 	c.death = death
 	c.last_hurt = last_hurt
 	c.hp_lost = hp_lost
@@ -116,6 +152,21 @@ func clone() -> RefCounted:
 	c.clock_left = clock_left
 	c.boots_left = boots_left
 	c.breather_left = breather_left
+	c.ceil_y = ceil_y
+	if dive:
+		c.deepest = deepest
+		c.fall_n = fall_n
+		c.drop_n = drop_n
+		c.chain = chain
+		c.chain_left = chain_left
+		c.best_chain = best_chain
+		c.best_fall = best_fall
+		c.score = score
+		c.gems = gems
+		c.smashes = smashes
+		c.freeze_left = freeze_left
+		c.smashed = smashed.duplicate()
+		c.gem_taken = gem_taken.duplicate()
 	return c
 
 
@@ -125,22 +176,24 @@ func is_over() -> bool:
 
 ## 分數：鏡頭走過幾層（第 1 樓開始）。直接對到難度表上的位置。
 func floor_count() -> int:
+	if dive:
+		return deepest + 1
 	return camera_y / Levels.GAP_Y + 1
 
 
 ## 狀態指紋：比兩局是不是一模一樣
 func state_hash() -> int:
 	return hash([tick, camera_y, cam_acc, x, feet, vy, on_plat, hp, invuln, death, levels.plat_left.size(),
-		kills, items_got, helmet, clock_left, boots_left, breather_left])
+		kills, items_got, helmet, clock_left, boots_left, breather_left, knock_level, ceil_y, score, chain, fall_n, gems])
 
 
 func is_broken(p: int) -> bool:
-	return fragile_at.has(p) and tick - int(fragile_at[p]) >= FRAGILE_TICKS
+	return smashed.has(p) or fragile_at.has(p) and tick - int(fragile_at[p]) >= FRAGILE_TICKS
 
 
 func _ensure_generated() -> void:
 	var bottom_level: int = (camera_y + PLAY_H - Levels.FIRST_Y) / Levels.GAP_Y
-	levels.ensure(maxi(bottom_level, 0) + GEN_AHEAD)
+	levels.ensure(maxi(bottom_level, 0) + GEN_AHEAD + (Levels.TRAIL_MAX if dive else 0))
 
 
 func _supported(p: int) -> bool:
@@ -151,20 +204,27 @@ func step(action: int) -> void:
 	events.clear()
 	if death != Death.NONE:
 		return
+	if freeze_left > 0:
+		freeze_left -= 1
+		return
 	tick += 1
-	_scroll()
+	if dive:
+		_chase()
+	else:
+		_scroll()
+	if knock_level >= 0:
+		_knock_down()             # 這段路不能操作、碰到什麼都沒事；無敵和慢捲動落地後才開始倒數
+		return
 	var old_feet: int = feet
 	_move(action)
 	_fall()
 	_take_items()
+	if dive:
+		_take_gems()
 	_touch_mobs(old_feet)
 	_ceiling()
 	_stand_on_spike()
 	_count_down()
-	if ignore_left > 0:
-		ignore_left -= 1
-		if ignore_left == 0:
-			ignore_plat = -1
 	if feet - BODY_H > camera_y + PLAY_H:
 		_fall_out()
 	if hp <= 0:
@@ -172,6 +232,11 @@ func step(action: int) -> void:
 
 
 func _count_down() -> void:
+	if chain_left > 0 and on_plat >= 0:
+		chain_left -= 1
+		if chain_left == 0:
+			events.append(["chain_end", chain])
+			chain = 0
 	if invuln > 0:
 		invuln -= 1
 	if breather_left > 0:
@@ -198,20 +263,19 @@ func _fall_out() -> void:
 	events.append(["hurt", Death.BOTTOM])
 	if hp <= 0:
 		return
-	var k: int = _rescue_level()
+	var k: int = _safe_level(RESCUE_DEPTH)
 	var p: int = levels.plat_first[k]
 	x = levels.plat_center(p)
-	ignore_plat = -1
-	ignore_left = 0
 	invuln = INVULN_TICKS
 	breather_left = BREATHER_TICKS
 	_land(p, k, levels.level_y(k))        # 當成剛落地：彈簧會彈、翻板會開始倒數
 	events.append(["rescue", p])
 
 
-## 4 層內先找沒有史萊姆的一般平台（再低就太靠近畫面底），沒有就用最上面那塊不是尖刺、還沒翻開的
-func _rescue_level() -> int:
-	var first: int = maxi((camera_y + RESCUE_DEPTH - Levels.FIRST_Y + Levels.GAP_Y - 1) / Levels.GAP_Y, 0)
+## 從畫面 depth 那個高度往下找落腳處：4 層內先找沒有史萊姆的一般平台（再低就太靠近畫面底），
+## 沒有就用最上面那塊不是尖刺、還沒翻開的
+func _safe_level(depth: int) -> int:
+	var first: int = maxi((camera_y + depth - Levels.FIRST_Y + Levels.GAP_Y - 1) / Levels.GAP_Y, 0)
 	levels.ensure(first + 6)
 	var spare: int = -1
 	for k in range(first, first + 6):
@@ -265,12 +329,90 @@ func _touch_mobs(old_feet: int) -> void:
 			mob_dead[k] = tick
 			kills += 1
 			events.append(["stomp", k])
+			if dive:
+				score += KILL_SCORE * mult()
+				if glowing():             # 發光時直接穿過去
+					_add_chain()
+					continue
+				fall_n = 0
 			if from_above:
 				on_plat = -1
 				vy = STOMP_VY
 				feet = bottom - h
 		else:
 			_hurt(Death.MOB)
+
+
+func glowing() -> bool:
+	return dive and on_plat < 0 and fall_n >= GLOW_LAYERS
+
+
+## 現在一層算幾分
+func mult() -> int:
+	return 1 + chain
+
+
+func _add_chain() -> void:
+	chain = mini(chain + 1, CHAIN_MAX)
+	chain_left = CHAIN_TICKS
+	best_chain = maxi(best_chain, chain)
+
+
+## 連續墜落：畫面跟著人，天花板照難度表的速度往下追，但不會被甩開太遠
+func _chase() -> void:
+	var speed: int = 500 if clock_left > 0 else 1000
+	if breather_left > 0:
+		speed = mini(speed, BREATHER_PERMILLE)
+	var ticks_per_level: int = levels.table.get_level_ms(deepest) * 60
+	cam_acc += Levels.GAP_Y * speed
+	var adv: int = cam_acc / ticks_per_level
+	cam_acc -= adv * ticks_per_level
+	if knock_level < 0:
+		ceil_y += adv
+	ceil_y = maxi(ceil_y, feet - CEIL_FAR)
+	camera_y += maxi(feet - DIVE_VIEW - camera_y, 0) / DIVE_FOLLOW
+	_ensure_generated()
+
+
+## 穿過或落到第 k 層：新的一層才算分
+func _pass_level(k: int) -> void:
+	fall_n += 1
+	drop_n += 1
+	best_fall = maxi(best_fall, drop_n)
+	if k > deepest:
+		score += (k - deepest) * mult()
+		deepest = k
+
+
+func _smash(p: int) -> void:
+	smashed[p] = true
+	smashes += 1
+	_add_chain()
+	fall_n = 0
+	vy = SMASH_VY
+	freeze_left = FREEZE_TICKS
+	events.append(["smash", p])
+
+
+func _take_gems() -> void:
+	for k in _near_levels():
+		for id in [k * 2, k * 2 + 1]:
+			var gx: int = levels.gem_x[id]
+			if gx < 0 or gem_taken.has(id) or absi(x - gx) > ITEM_HIT_W:
+				continue
+			var gy: int = levels.gem_y(id)
+			if feet < gy - ITEM_HIT_H or feet - BODY_H > gy + ITEM_HIT_H:
+				continue
+			gem_taken[id] = true
+			gems += 1
+			score += mult()
+			events.append(["gem", id])
+			if gems % GEMS_PER_LIFE == 0:
+				if hp < LIVES:
+					hp += 1
+					events.append(["life", id])
+				else:
+					score += GEMS_PER_LIFE
 
 
 func _scroll() -> void:
@@ -283,6 +425,7 @@ func _scroll() -> void:
 	var adv: int = cam_acc / ticks_per_level
 	cam_acc -= adv * ticks_per_level
 	camera_y += adv
+	ceil_y = camera_y
 	_ensure_generated()
 
 
@@ -306,6 +449,8 @@ func _move(action: int) -> void:
 			events.append(["break", on_plat])
 		on_plat = -1
 		vy = 0
+		fall_n = 0
+		drop_n = 0
 
 
 ## 往下掉時身體碰到平台側面會被擋住，貼著邊滑下去，不會從尖刺中間穿過去。
@@ -338,7 +483,7 @@ func _fall() -> void:
 	if on_plat >= 0:
 		feet = levels.level_y(on_level)
 		return
-	vy = mini(vy + GRAVITY, VY_MAX)
+	vy = mini(vy + GRAVITY, mini(VY_MAX + maxi(fall_n - GLOW_LAYERS, 0) * RUSH_GAIN, RUSH_MAX))
 	var old_feet: int = feet
 	feet += vy
 	if vy <= 0:
@@ -349,9 +494,29 @@ func _fall() -> void:
 		return
 	var base: int = levels.plat_first[k]
 	for p in range(base, base + levels.plat_count[k]):
-		if p != ignore_plat and not is_broken(p) and _supported(p):
+		if not is_broken(p) and _supported(p):
+			if glowing() and levels.plat_kind[p] == K.SPIKE and boots_left == 0:
+				_pass_level(k)
+				_smash(p)
+				return
+			var slam: bool = glowing()
+			if dive and k != on_level:
+				_pass_level(k)
 			_land(p, k, ly)
+			if slam:
+				_slam(p)
+			fall_n = 0
+			drop_n = 0
 			return
+	if dive and k != on_level:
+		_pass_level(k)
+
+
+## 發光落地：把天花板震退
+func _slam(p: int) -> void:
+	_add_chain()
+	ceil_y = maxi(ceil_y - SLAM_PUSH, feet - CEIL_FAR)
+	events.append(["slam", p])
 
 
 func _land(p: int, k: int, ly: int) -> void:
@@ -373,22 +538,46 @@ func _land(p: int, k: int, ly: int) -> void:
 				fragile_at[p] = tick
 
 
+## 碰到天花板尖刺：扣一條命，還活著就往下彈到安全的地方。
+## 以前只推下一層，慢捲動一結束天花板剛好又追上來，等於一路耗到死
 func _ceiling() -> void:
-	if feet - BODY_H >= camera_y + CEIL_HIT:
+	if feet - BODY_H >= ceil_y + CEIL_HIT:
 		return
 	_hurt(Death.CEILING)
-	if on_plat >= 0:
-		ignore_plat = on_plat     # 被天花板推下去，穿過腳下這塊
-		ignore_left = IGNORE_TICKS
-		on_plat = -1
-	feet = camera_y + CEIL_HIT + BODY_H + SUB * 2
-	vy = 53
+	on_plat = -1
+	feet = ceil_y + CEIL_HIT + BODY_H + SUB * 2
+	if hp <= 0:
+		return
+	knock_level = _safe_level(feet - camera_y + DIVE_KNOCK if dive else KNOCK_DEPTH)
+	var p: int = levels.plat_first[knock_level]
+	knock_x = clampi(x, levels.plat_left[p] + KNOCK_MARGIN, levels.plat_right[p] - KNOCK_MARGIN)
+	vy = KNOCK_VY
+	if dive:
+		ceil_y -= SLAM_PUSH               # 天花板也往上縮，落地後才有喘息
+
+
+## 直線飛向落點，穿過中間的平台
+func _knock_down() -> void:
+	side_plat = -1
+	var left: int = levels.level_y(knock_level) - feet
+	if left > vy:
+		x += (knock_x - x) * vy / left
+		feet += vy
+		return
+	x = knock_x
+	var k: int = knock_level
+	knock_level = -1
+	deepest = maxi(deepest, k)            # 被彈下去的樓層不給分
+	_land(levels.plat_first[k], k, levels.level_y(k))
 
 
 func _hurt(source: int) -> void:
 	if invuln > 0:
 		return
 	hp_lost += 1
+	chain = 0
+	chain_left = 0
+	fall_n = 0
 	if helmet:
 		helmet = false
 		invuln = HELMET_INVULN

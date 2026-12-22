@@ -1,6 +1,6 @@
 extends "res://scripts/ui/pixel_page.gd"
 ## 標題畫面：招牌直接疊在遊戲背景上，不寫說明。一隻手輪流按左右兩顆方向鍵，公主跟著往那邊走。
-## 點方向鍵、點空白處都是開始遊戲；左上兩個圖示開關聲音，最下面進成就頁。
+## 點方向鍵、點空白處都是開始遊戲；左上兩個圖示開關聲音，最下面左邊換玩法、右邊進成就頁。
 
 const PRESS := 0.9               # 一邊按多久
 const MOVE := 0.3                # 手移到另一邊多久
@@ -61,9 +61,10 @@ func _draw() -> void:
 	var top := _snap(stand_y - 744.0 + 48.0)      # 天花板尖刺下面
 	_icon("music", "music" if store.music_on else "music_off", Vector2(MARGIN, top))
 	_icon("sfx", "sfx" if store.sfx_on else "sfx_off", Vector2(MARGIN + 78.0, top))
-	if store.best > 0:
-		_shadow_text(str(store.best), W - MARGIN, top - 12.0, C_TEXT, 72, 1)
-		_shadow_text("最高紀錄", W - MARGIN, top + 63.0, C_TEXT, 36, 1)
+	var top_score: int = store.dive_best if store.dive else store.best
+	if top_score > 0:
+		_shadow_text(str(top_score), W - MARGIN, top - 12.0, C_TEXT, 72, 1)
+		_shadow_text("最高分" if store.dive else "最高紀錄", W - MARGIN, top + 63.0, C_TEXT, 36, 1)
 	var logo: Texture2D = pics.logo
 	_pic(logo, Vector2((W - logo.get_width() * PX) / 2.0, top + 165.0), PX)
 	var y := top + 165.0 + logo.get_height() * PX + 24.0
@@ -71,11 +72,19 @@ func _draw() -> void:
 		_shadow_text(line, W / 2, y, C_GOLD)
 		y += 45.0
 	var foot := size.y - 48.0
-	var bar := Rect2(_snap(W / 2 - 162.0), _snap(foot - 84.0), 324, 84)
+	var mode := Rect2(MARGIN, _snap(foot - 84.0), 336, 84)
+	buttons["mode"] = mode
+	_box(mode)
+	_text("玩法：連續墜落" if store.dive else "玩法：原本", mode.get_center().x, mode.get_center().y - font.get_height(36) / 2.0)
+	for dir in [-1, 1]:      # 左右小三角：點一下換另一種
+		var tip: float = mode.get_center().x + dir * 153.0
+		for i in 4:
+			draw_rect(Rect2(_snap(tip - dir * i * PX) - (PX if dir > 0 else 0.0), mode.get_center().y - 3.0 - i * PX, PX, 6 + i * 6), C_GOLD)
+	var bar := Rect2(mode.end.x + 18.0, mode.position.y, W - MARGIN - mode.end.x - 18.0, 84)
 	buttons["badges"] = bar
 	_box(bar)
-	_pic(pics.cup, bar.position + Vector2(36, 21), PX)
-	_text("成就 %d/%d" % [store.got.size(), Ach.LIST.size()], bar.position.x + 96.0, bar.get_center().y - font.get_height(36) / 2.0, C_TEXT, 36, -1)
+	_pic(pics.cup, bar.position + Vector2(18, 21), PX)
+	_text("成就 %d/%d" % [store.got.size(), Ach.LIST.size()], bar.position.x + 69.0, bar.get_center().y - font.get_height(36) / 2.0, C_TEXT, 36, -1)
 	if not store.unseen.is_empty():
 		draw_rect(Rect2(bar.end.x - 9.0, bar.position.y - 6.0, 15, 15), C_RED)
 	# 方向鍵和手：放在平台和成就按鈕中間

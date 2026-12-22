@@ -37,6 +37,7 @@ const TIERS := {
 enum { TARGET, FROM, SIDE, ITEM_X, ITEM_Y, GOALS }
 
 var react_ticks: int = 0
+var bold: int = 100                    # 連續墜落玩法用：多掉一層值多少 px 的容錯。0 = 只求穩
 var sd_sub: int = 0
 var _noise: Rng
 var _plan: PackedInt64Array = []
@@ -51,6 +52,8 @@ func _init(tier: String, run_seed: int) -> void:
 
 
 func act(r: Rules) -> int:
+	if r.knock_level >= 0:                       # 被天花板彈下去，落地前不能操作
+		return Rules.Action.NONE
 	if r.on_level != _seen_level:
 		_seen_level = r.on_level
 		_since = r.tick
@@ -62,7 +65,7 @@ func act(r: Rules) -> int:
 		_plan = []
 		_since = mini(_since, r.tick - react_ticks)
 	if _plan.is_empty() and r.tick - _since >= react_ticks:
-		_plan = plan_route(r)
+		_plan = plan_route(r, bold)
 		if _plan.is_empty():
 			_since = r.tick - react_ticks + 6    # 找不到路，過 0.1 秒再找
 		else:
@@ -110,13 +113,13 @@ static func _toward(x: int, goal: int) -> int:
 
 
 ## 每條候選走法都試跑，先用落地好壞排序，再由好到壞驗容錯，後面的不可能更好就停
-static func plan_route(r: Rules) -> PackedInt64Array:
+static func plan_route(r: Rules, daring: int = 100) -> PackedInt64Array:
 	var tried: Array = []
 	for plan in candidates(r, false):
 		var sim: Rules = try_plan(r, plan)
 		if sim == null or not _safe_to_stand(sim):
 			continue
-		tried.append([landing_score(r, sim) + (ITEM_BONUS if sim.items_got > r.items_got else 0), plan])
+		tried.append([landing_score(r, sim, daring) + (sim.gems - r.gems) * daring * SUB / 3 + (ITEM_BONUS if sim.items_got > r.items_got else 0), plan])
 	tried.sort_custom(func(a, b): return a[0] > b[0])
 	var best: PackedInt64Array = []
 	var best_score: int = -(1 << 40)
@@ -268,13 +271,15 @@ static func robust_px(r: Rules, plan: PackedInt64Array) -> int:
 
 
 ## 落地好不好：離天花板遠一點好，但太靠近畫面底很危險；翻板站不久、輸送帶下游會被推下去；扣血最糟
-static func landing_score(r: Rules, sim: Rules) -> int:
+static func landing_score(r: Rules, sim: Rules, daring: int = 100) -> int:
 	var lv: Levels = sim.levels
 	var p: int = lv.plat_first[sim.on_level]
 	var depth: int = sim.feet - sim.camera_y
 	var score: int = mini(depth, Rules.PLAY_H * 55 / 100)
 	if depth > Rules.PLAY_H * 75 / 100:
 		score -= (depth - Rules.PLAY_H * 75 / 100) * 4
+	if r.dive:                                   # 畫面跟著人，深淺看掉了幾層
+		score = (sim.on_level - r.on_level) * daring * SUB
 	match lv.plat_kind[p]:
 		K.FRAGILE:
 			score -= 200 * SUB

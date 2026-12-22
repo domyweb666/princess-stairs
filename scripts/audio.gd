@@ -23,6 +23,7 @@ const SFX := {
 	"belt": [["belt"], -8.0],             # 踩上輸送帶（代替落地聲）
 	"spring": [["spring"], -3.0],
 	"break": [["break"], -1.0],
+	"gem": [["gem"], -9.0],               # 自己合成的，tools/audio/make_gem.py
 }
 
 var music_on := true
@@ -96,10 +97,12 @@ func set_music(on: bool) -> void:
 	_apply_music()
 
 
-func play(key: String) -> void:
+## pitch：連續吃寶石一顆比一顆高
+func play(key: String, pitch: float = 1.0) -> void:
 	if not sfx_on or _held:
 		return
 	var list: Array = _sfx[key]
+	list[_turn[key]].pitch_scale = pitch
 	list[_turn[key]].play()
 	_turn[key] = (_turn[key] + 1) % list.size()
 
