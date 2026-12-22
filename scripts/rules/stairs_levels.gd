@@ -60,6 +60,14 @@ const FLY_STEP: int = 150 * SUB         # 上一隻在上一層時，兩隻的�
 const FLY_STEP2: int = 190 * SUB        # 隔一層的話可以遠一點
 const FLY_CLEAR: int = 26 * SUB         # 離同一層平台的側面多遠，才不會踩完就掉在平台上
 const FLY_TRIES: int = 14
+# 休息層（table.rest_every）：三塊平台鋪滿整層，中間各空 1 格，腳一定踩得到其中一塊。
+# 上一層是中間的跳台，站在上面三塊都跳得到；下一層是寬平台，從哪一塊離開都接得到
+const REST_CELLS := [[0, 9], [10, 8], [19, 9]]   # [左緣, 寬]，單位是格
+const PAD_CELLS: int = 7
+const WIDE_CELLS: int = 14
+const PAD_SPOTS := [[PAD_CELLS, 5], [WIDE_CELLS, 13]]   # 跳台先試小的，從正中間往兩邊試幾個位置，再偏就有一塊跳不到
+const POWER_STREAM: int = 15
+const POWER_COUNT: int = 6
 const ITEM_ABOVE: int = 78 * SUB        # 道具中心離這層平台多高：在平台外側上空，吃完要飄回平台
 
 var table: Table
@@ -145,7 +153,81 @@ static func _time_fall(vy0: int) -> Array:
 	return [cross, clear]
 
 
+## 第 level 層（從 0 算）是不是休息層：第 20、40、60 樓…
+func is_rest(level: int) -> bool:
+	return table.rest_every > 0 and level > 0 and (level + 1) % table.rest_every == 0
+
+
+## 這個休息層的能力順序。玩家已經練滿的由規則跳過，拿前三個
+func power_order(level: int) -> PackedInt64Array:
+	var rng: Rng = Rng.new(_run_seed, POWER_STREAM * 1000000 + level)
+	var out: PackedInt64Array = range(POWER_COUNT)
+	for i in range(POWER_COUNT - 1, 0, -1):
+		var j: int = int(rng.next_u32() % (i + 1))
+		var v: int = out[i]
+		out[i] = out[j]
+		out[j] = v
+	return out
+
+
+func _make_rest(level: int) -> void:
+	plat_first.append(plat_left.size())
+	plat_count.append(REST_CELLS.size())
+	_routes = []
+	for c in REST_CELLS:
+		plat_left.append(c[0] * CELL_W)
+		plat_right.append((c[0] + c[1]) * CELL_W)
+		plat_kind.append(Kind.NORMAL)
+		_routes.append(_leave(plat_left[-1], plat_right[-1], Kind.NORMAL, 0)[0])
+	_leave_empty(level)
+
+
+## 休息層的上一層、下一層：一塊沒有怪物的一般平台
+func _make_pad(level: int, after: bool) -> void:
+	var w: int = WIDE_CELLS
+	var c0: int = (CELL_COUNT - WIDE_CELLS) / 2
+	if not after:
+		var at: PackedInt64Array = _find_pad(level)
+		if at.is_empty():
+			fallback_count += 1
+		else:
+			c0 = at[0]
+			w = at[1]
+	plat_first.append(plat_left.size())
+	plat_count.append(1)
+	plat_left.append(c0 * CELL_W)
+	plat_right.append((c0 + w) * CELL_W)
+	plat_kind.append(Kind.NORMAL)
+	_routes = _leave(plat_left[-1], plat_right[-1], Kind.NORMAL, 0)
+	_leave_empty(level)
+
+
+## 回傳 [左緣第幾格, 幾格寬]，空的 = 沒有接得到的位置
+func _find_pad(level: int) -> PackedInt64Array:
+	for spot in PAD_SPOTS:
+		for n in int(spot[1]):
+			var c: int = (CELL_COUNT - int(spot[0])) / 2 + (n + 1) / 2 * (1 if n % 2 == 1 else -1)
+			var l: int = c * CELL_W
+			var r: int = l + int(spot[0]) * CELL_W
+			if _passable(Kind.NORMAL, l, r) and not _scrapes_side(level, l, r):
+				return [c, int(spot[0])]
+	return []
+
+
+func _leave_empty(level: int) -> void:
+	_spike_run = 0
+	_add_mob(Mob.NONE, 0, 1, 0, 60, 0)
+	_add_item(level, Item.NONE, 0)
+	gem_x.append_array([-1, -1])
+
+
 func _make_level(level: int) -> void:
+	if is_rest(level):
+		_make_rest(level)
+		return
+	if is_rest(level + 1) or is_rest(level - 1):
+		_make_pad(level, is_rest(level - 1))
+		return
 	var rng: Rng = Rng.new(_run_seed, LEVEL_STREAM * 1000000 + level)
 	var w: int = maxi((table.get_plat_w(level) * SUB + CELL_W / 2) / CELL_W, 1)
 	var kind: int = _pick_kind(level, rng)
@@ -213,7 +295,7 @@ func _pick_cell(level: int, kind: int, w: int, rng: Rng) -> int:
 func _open_run(level: int, left: bool) -> int:
 	var n: int = 0
 	while n < level:
-		var p: int = plat_first[level - 1 - n]
+		var p: int = plat_first[level - 1 - n] + (0 if left else plat_count[level - 1 - n] - 1)
 		if plat_left[p] - FOOT_HALF <= PLAYER_HALF_W if left else plat_right[p] + FOOT_HALF >= WORLD_W - PLAYER_HALF_W:
 			break
 		n += 1
@@ -263,12 +345,12 @@ static func _hits(route: Array, lo: int, hi: int) -> bool:
 ## 從上面幾層的平台走出去、一直按著同一邊，會不會剛好差一點踩到、撞上這塊的側面被迫垂直掉
 func _scrapes_side(level: int, l: int, r: int) -> bool:
 	for n in range(1, mini(level, MAX_SPIKE_RUN) + 1):
-		var q: int = plat_first[level - n]
-		if plat_kind[q] == Kind.SPIKE:
-			continue
-		var gap: int = maxi(l - plat_right[q], plat_left[q] - r) - 2 * FOOT_HALF
-		if gap > MOVE * (_walk[CROSS][n] - 1) and gap <= MOVE * (_walk[CLEAR][n] + 1):
-			return true
+		for q in range(plat_first[level - n], plat_first[level - n] + plat_count[level - n]):
+			if plat_kind[q] == Kind.SPIKE:
+				continue
+			var gap: int = maxi(l - plat_right[q], plat_left[q] - r) - 2 * FOOT_HALF
+			if gap > MOVE * (_walk[CROSS][n] - 1) and gap <= MOVE * (_walk[CLEAR][n] + 1):
+				return true
 	return false
 
 

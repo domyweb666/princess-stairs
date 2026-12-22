@@ -15,13 +15,16 @@ const TRY_TICKS: int = 150
 const DEEP: int = 3                    # 最好的幾條再多看一步
 const NEAR_CEIL: int = 380             # 離天花板不到這麼多 px 就開始緊張
 const AGENT_STREAM: int = 78
+const WANT_STREAM: int = 79
+const WANT_PAY: int = 4000              # 休息層落在想要的那塊加多少分：想拿，但不會拿命去換
 
-enum { SIDE, UNTIL, MOB, LEVEL, MISS }   # 計畫：先往哪邊、到第幾拍、目標是不是怪物、在第幾層、瞄準偏多少
+enum { SIDE, UNTIL, MOB, LEVEL, MISS, PLAT }   # 計畫：先往哪邊、到第幾拍、目標是不是怪物、在第幾層、瞄準偏多少、這層的第幾塊平台
 
 var react_ticks: int = 0
 var bold: int = 100
 var sd_px: int = 0
 var _noise: Rng
+var _seed: int = 0
 var _plan: PackedInt64Array = []
 var _since: int = 0
 var _wait: int = 0
@@ -32,6 +35,7 @@ func _init(tier: String, run_seed: int) -> void:
 	react_ticks = Bot.TIERS[tier][0]
 	sd_px = Bot.TIERS[tier][1]
 	_noise = Rng.new(run_seed, AGENT_STREAM)
+	_seed = run_seed
 
 
 func act(r: Rules) -> int:
@@ -48,13 +52,21 @@ func act(r: Rules) -> int:
 		_wait = react_ticks / 2
 		_plan = []
 	if _plan.is_empty() and r.tick - _since >= _wait:
-		_plan = choose(r, bold, sd_px)
+		_plan = choose(r, bold, sd_px, _want(r))
 		if _plan.is_empty():
 			_since = r.tick
 			_wait = 6
 		else:
 			_plan[MISS] = _gauss(sd_px * SUB)
 	return 0 if _plan.is_empty() else steer(r, _plan)
+
+
+## 看得到休息層的時候想要第幾塊：隨機，一局下來各種搭配都會出現
+func _want(r: Rules) -> int:
+	var every: int = r.levels.table.rest_every
+	if every == 0:
+		return -1
+	return int(Rng.new(_seed, WANT_STREAM * 1000000 + (r.deepest + 1) / every).next_u32() % 3)
 
 
 static func steer(r: Rules, plan: PackedInt64Array) -> int:
@@ -68,7 +80,7 @@ static func steer(r: Rules, plan: PackedInt64Array) -> int:
 	if plan[MOB] == 1:
 		goal = lv.mob_x(k, r.tick + 6) + plan[MISS]
 	else:
-		var p: int = lv.plat_first[k]
+		var p: int = lv.plat_first[k] + plan[PLAT]
 		var pad: int = 30 * SUB
 		if lv.plat_kind[p] == K.SPIKE:             # 想閃過這塊：往比較近的那一側
 			goal = lv.plat_left[p] - pad if r.x < lv.plat_center(p) else lv.plat_right[p] + pad
@@ -78,11 +90,11 @@ static func steer(r: Rules, plan: PackedInt64Array) -> int:
 	return Bot._toward(r.x, goal)
 
 
-static func choose(r: Rules, greed: int, sd: int) -> PackedInt64Array:
+static func choose(r: Rules, greed: int, sd: int, want: int = -1) -> PackedInt64Array:
 	var tried: Array = []
 	for plan in _options(r):
 		var sim: Rules = run_plan(r, plan)
-		tried.append([_worth(r, sim, greed), plan, sim])
+		tried.append([_worth(r, sim, greed, want), plan, sim])
 	tried.sort_custom(func(a, b): return a[0] > b[0])
 	var best: PackedInt64Array = []
 	var best_v: int = -(1 << 40)
@@ -92,11 +104,11 @@ static func choose(r: Rules, greed: int, sd: int) -> PackedInt64Array:
 			var plan: PackedInt64Array = tried[i][1].duplicate()
 			plan[MISS] = miss * SUB
 			var sim: Rules = tried[i][2] if miss == 0 else run_plan(r, plan)
-			var one: int = _worth(r, sim, greed)
+			var one: int = _worth(r, sim, greed, want)
 			if miss == 0 and sim.on_plat < 0 and sim.hp == r.hp and not sim.is_over():
 				var next: int = -100000                              # 還在空中：看下一步有沒有得走
 				for p2 in _options(sim):
-					next = maxi(next, _worth(sim, run_plan(sim, p2), greed))
+					next = maxi(next, _worth(sim, run_plan(sim, p2), greed, want))
 				one += clampi(next, -20000, 3000)
 			v += one
 		v = v / (3 if sd > 0 else 1)
@@ -123,9 +135,10 @@ static func _options(r: Rules) -> Array:
 	for k in range(first, first + LOOK):
 		for h in heads:
 			if lv.mob_kind[k] != Levels.Mob.NONE and not r.mob_dead.has(k) and lv.mob_y[k] - Rules.BAT_H > r.feet:
-				out.append(PackedInt64Array([h[0], h[1], 1, k, 0]))
-			if not r.is_broken(lv.plat_first[k]):
-				out.append(PackedInt64Array([h[0], h[1], 0, k, 0]))
+				out.append(PackedInt64Array([h[0], h[1], 1, k, 0, 0]))
+			for i in lv.plat_count[k]:
+				if not r.is_broken(lv.plat_first[k] + i):
+					out.append(PackedInt64Array([h[0], h[1], 0, k, 0, i]))
 	return out
 
 
@@ -144,13 +157,15 @@ static func run_plan(r: Rules, plan: PackedInt64Array) -> Rules:
 	return sim
 
 
-static func _worth(r: Rules, sim: Rules, greed: int) -> int:
+static func _worth(r: Rules, sim: Rules, greed: int, want: int) -> int:
 	if sim.hp < r.hp or (r.helmet and not sim.helmet):
 		return -30000 - r.pot * 100
 	var v: int = (sim.score - r.score) * 60 + (sim.pot - r.pot) * greed
 	var room: int = (sim.feet - sim.ceil_y) / SUB
 	if room < NEAR_CEIL:
 		v -= (NEAR_CEIL - room) * 40
+	if sim.on_plat >= 0 and sim.picked.size() > r.picked.size() and sim.picked[sim.on_level] == want:
+		v += WANT_PAY
 	if sim.on_plat < 0:
 		if sim.kills + sim.smashes == r.kills + r.smashes:
 			v -= 600                                 # 什麼都沒踩到，還在往下掉

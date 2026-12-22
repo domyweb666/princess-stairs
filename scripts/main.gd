@@ -17,6 +17,7 @@ const AdMobAds := preload("res://scripts/ads_admob.gd")
 const ResultPage := preload("res://scripts/ui/result_page.gd")
 const TitlePage := preload("res://scripts/ui/title_page.gd")
 const BadgePage := preload("res://scripts/ui/badge_page.gd")
+const PowerArt := preload("res://scripts/ui/power_art.gd")
 const K := Levels.Kind
 const SUB := 16.0
 
@@ -82,6 +83,10 @@ const C_LOST := Color("ef7d57")     # 這一串沒領到
 const LOOT_MAX := 14                # 領獎最多噴幾顆寶石的圖
 const LOOT_FLY := 0.45              # 噴出來多久後飛向左上角
 const C_GEM := Color("73eff7")      # 寶石
+const C_GRASS := Color("a7f070")    # 休息層沒選的那兩塊碎掉
+const REST_HINT_AT := 4             # 離休息層幾層時出提示
+const RING_TIME := 0.24             # 爆炸圈、擋天花板的圈
+const RING_COLS := [Color("f4f4f4"), Color("ffcd75"), Color("ef7d57")]
 
 enum State { TITLE, PLAYING, DEAD }
 enum AdStep { NONE, WAIT, SHOWING }     # 死掉之後、結算頁之前的全螢幕廣告
@@ -142,6 +147,10 @@ var gem_run := 0                       # 連續吃到第幾顆，音越來越高
 var gem_run_t := 0.0
 var smash_t := 0.0                    # 踩怪連擊：頭上「踩碎！」還要留多久
 var loot: Array = []                   # 領獎噴出來的寶石：{"p", "v", "t"}
+var rings: Array = []                  # 往外擴的圈：{"x", "y"（世界座標）, "r", "t"}
+var power_tex := []                    # 能力 -> [亮的圖, 暗的圖]
+var debug_powers: PackedStringArray = []   # --powers=2,1,0,3,0,1（順序照 Power），debug build 才有效
+var auto_idle := false                 # --idle：自動試玩時完全不按，拍天花板用
 var pops: Array = []                   # 飄起來的加分字：{"text", "p", "t", "col"}
 var lbl_banner: Label
 var banner_t := 0.0
@@ -181,6 +190,10 @@ func _ready() -> void:
 			forced_seed = int(a.split("=")[1])
 		elif a.begins_with("--tier="):
 			auto_tier = a.split("=")[1]
+		elif a.begins_with("--powers=") and OS.is_debug_build():
+			debug_powers = a.split("=")[1].split(",")
+		elif a == "--idle":
+			auto_idle = true
 	if autotest or "--ads=off" in args:
 		ads_on = false
 	tables = {"classic": Table.load_file("res://data/stairs.json"), "dive": Table.load_file("res://data/stairs_dive.json"),
@@ -226,6 +239,7 @@ func _load_textures() -> void:
 		mob_tex[kind] = {"live": live, "dead": load("res://assets/mobs/%s_dead.png" % m.name)}
 	heart_tex = [load("res://assets/ui/heart.png"), load("res://assets/ui/heart_off.png")]
 	gem_tex = [load("res://assets/items/gem.png"), load("res://assets/items/gem_1.png")]
+	power_tex = PowerArt.load_tex()
 	for kind in ITEMS:
 		item_tex[kind] = load("res://assets/items/%s.png" % ITEMS[kind].name)
 
@@ -380,6 +394,11 @@ func _reset_world() -> void:
 	table = tables[store.mode]
 	var levels := Levels.new(run_seed, table)
 	rules = Rules.new(levels, start_floor - 1)
+	if rules.stomp and not debug_powers.is_empty():
+		for i in mini(debug_powers.size(), rules.powers.size()):
+			rules.powers[i] = clampi(int(debug_powers[i]), 0, Rules.POWER_MAX)
+		rules.crush_left = rules.powers[Rules.Power.CRUSH]
+		rules.saves_left = rules.powers[Rules.Power.SAVE]
 	floor_count = rules.floor_count()
 	total_scroll = rules.camera_y / SUB
 	spring_t.clear()
@@ -391,6 +410,7 @@ func _reset_world() -> void:
 	ghosts.clear()
 	pops.clear()
 	loot.clear()
+	rings.clear()
 	smash_t = 0.0
 	gem_run_t = 0.0
 	pickup_t = 0.0
@@ -481,6 +501,8 @@ func _finish_dive() -> void:
 	result = {"dive": true, "stomp": rules.stomp, "pot": rules.best_pot, "floor": rules.floor_count(), "score": rules.score, "old_best": old, "record": count and rules.score > old,
 		"kills": rules.kills, "items": rules.items_got, "seconds": rules.tick / 60, "death": rules.death, "got": [],
 		"chain": rules.best_chain, "fall": rules.best_fall, "gems": rules.gems, "smashed": rules.smashes}
+	if rules.stomp:
+		result.powers = Array(rules.powers)
 	if count:
 		if rules.stomp:
 			store.stomp_best = maxi(old, rules.score)
@@ -654,7 +676,7 @@ func _physics_process(_delta: float) -> void:
 		return
 	var action: int
 	if autotest:
-		action = bot.act(rules)
+		action = 0 if auto_idle else bot.act(rules)
 	else:
 		var d := _move_dir()
 		action = Rules.Action.NONE
@@ -685,6 +707,7 @@ func _physics_process(_delta: float) -> void:
 
 func _handle_events() -> void:
 	var lv: Levels = rules.levels
+	var names := rules.events.map(func(e): return e[0])
 	for e in rules.events:
 		var p: int = e[1]
 		match e[0]:
@@ -714,8 +737,9 @@ func _handle_events() -> void:
 				_burst(Vector2(_sx(lv.gem_x[p]), _sy(lv.gem_y(p))), C_GEM, 4, 160.0, 0.0)
 			"life":
 				audio.play("milestone")
-				lbl_pickup.text = "%d 顆寶石！補一條命" % Rules.GEMS_PER_LIFE
-				pickup_t = 1.5
+				if not "power" in names:       # 同時拿到能力：字寫在能力說明下面
+					lbl_pickup.text = "%d 顆寶石！補一條命" % Rules.GEMS_PER_LIFE
+					pickup_t = 1.5
 			"slam":
 				audio.play("stomp", 0.7)
 				shake = 9.0
@@ -730,8 +754,25 @@ func _handle_events() -> void:
 					smash_t = 0.5      # 跟著頭走，不會跟隻數疊在一起
 				else:
 					_pop("撞碎！×%d" % rules.mult())
-				for x in range(lv.plat_left[p] + TILE_W / 2, lv.plat_right[p], TILE_W):
-					_burst(Vector2(_sx(x), _plat_y(p) + 9.0), C_MOB if x / TILE_W % 2 == 0 else C_HURT, 4, 420.0, 1100.0, PX * 3)
+				_spike_debris(p)
+			"power":                   # [事件, 平台, 能力, 新等級]
+				_power_fx(p, e[2], e[3], "life" in names)
+			"boom":
+				var hit: bool = "blast" in names or "blast_mob" in names
+				rings.append({"x": lv.mob_x(p, rules.tick), "y": lv.mob_y[p] - Rules.BAT_H / 2, "r": 150.0 if hit else 54.0, "t": 0.0})
+				if hit:
+					audio.play("break", 0.8)
+					shake = maxf(shake, 8.0)
+			"blast":
+				_spike_debris(p)
+			"blast_mob":
+				_stomp_fx(p)
+			"save":
+				audio.play("helmet_break")
+				shake = 12.0
+				rings.append({"x": rules.x, "y": rules.feet - Rules.BODY_H / 2, "r": 120.0, "t": 0.0})
+				lbl_pickup.text = "擋下來了！" + ("還能擋 %d 次" % p if p > 0 else "")
+				pickup_t = 1.2
 			"rescue":
 				_burst(_player_screen() - Vector2(0, BODY_H / 2), C_ITEM, 14, 260.0, 0.0, PX * 2)
 			"stomp":
@@ -759,6 +800,27 @@ func _handle_events() -> void:
 			for x in range(lv.plat_left[q] + TILE_W / 2, lv.plat_right[q], TILE_W):
 				_burst(Vector2(_sx(x), _plat_y(q) + 9.0), C_PLANK, 2, 120.0, 900.0, PX)
 
+## 尖刺平台碎掉，整條噴碎片
+func _spike_debris(p: int) -> void:
+	var lv: Levels = rules.levels
+	for x in range(lv.plat_left[p] + TILE_W / 2, lv.plat_right[p], TILE_W):
+		_burst(Vector2(_sx(x), _plat_y(p) + 9.0), C_MOB if x / TILE_W % 2 == 0 else C_HURT, 4, 420.0, 1100.0, PX * 3)
+
+## 休息層選到平台 p：另外兩塊碎掉，寫這個能力做什麼
+func _power_fx(p: int, id: int, level: int, life: bool) -> void:
+	var lv: Levels = rules.levels
+	audio.play("helmet")
+	audio.play("break")
+	var k := _level_of(p)
+	for q in range(lv.plat_first[k], lv.plat_first[k] + lv.plat_count[k]):
+		if q == p:
+			continue
+		for x in range(lv.plat_left[q] + TILE_W / 2, lv.plat_right[q], TILE_W):
+			_burst(Vector2(_sx(x), _plat_y(q) + 9.0), C_GRASS if x / TILE_W % 2 == 0 else C_DUST, 3, 200.0, 1100.0, PX * 2)
+	_burst(_player_screen() - Vector2(0, BODY_H / 2), C_ITEM, 14, 280.0, 0.0, PX * 2)
+	lbl_pickup.text = PowerArt.got_text(id, level) + ("\n補一條命！" if life else "")
+	pickup_t = 2.4
+
 func _hint(key: String, text: String) -> void:
 	if not hints.has(key):
 		hints[key] = true
@@ -771,7 +833,8 @@ func _pop(text: String, col: Color = C_SPRING) -> void:
 ## 落地領獎：加分字，寶石一顆一顆噴出來再飛進左上角
 func _bank_fx(points: int, count: int) -> void:
 	_pop("+%d 分" % points)
-	_hint("bank", "落地就領獎！")
+	if not rules.resting():      # 休息層的字要留給能力說明
+		_hint("bank", "落地就領獎！")
 	audio.play("gem", pow(2.0, mini(count, 12) / 12.0))
 	if count >= Rules.STRING_GLOW:
 		audio.play("milestone")
@@ -801,6 +864,8 @@ func _stomp_fx(k: int) -> void:
 
 func _update_floor() -> void:
 	floor_count = rules.floor_count()
+	if rules.stomp and rules.levels.is_rest(rules.deepest + REST_HINT_AT):
+		_hint("rest", "休息層！掉到哪塊就拿哪個")
 	var want := _theme_for(floor_count)
 	if want != theme_idx:
 		theme_idx = want
@@ -865,6 +930,9 @@ func _update_effects(delta: float) -> void:
 		elif g.t > 0.0:
 			g.v.y += 1500.0 * delta
 			g.p += g.v * delta
+	for r in rings:
+		r.t += delta
+	rings = rings.filter(func(r): return r.t < RING_TIME)
 	loot = loot.filter(func(g): return g.t < LOOT_FLY or g.p.distance_to(_gem_icon() + Vector2(12, 24)) > 6.0)
 	lbl_pickup.visible = pickup_t > 0.0 and state == State.PLAYING
 	for c in corpses:
@@ -939,6 +1007,8 @@ func _update_sprite() -> void:
 	# 掉了一條命、頭盔剛擋掉一次：無敵時間內一閃一閃。被天花板彈下去那段不閃，才看得出掉到哪
 	if rules.knock_level >= 0 and rules.tick % 3 == 0:
 		_burst(pos - Vector2(0, BODY_H), C_DUST, 2, 60.0, 0.0, PX * 2)
+	if rules.soft and rules.powers[Rules.Power.FLOAT] > 0 and rules.tick % 5 == 0:   # 飄更久：腳邊掉小白點
+		_burst(pos + Vector2(randf_range(-18, 18), 0), Color("f4f4f4"), 1, 30.0, 0.0, PX * 2)
 	sprite.modulate = C_SPRING if rules.glowing() and rules.tick / 3 % 2 == 0 else Color.WHITE
 	sprite.visible = rules.knock_level >= 0 or rules.invuln == 0 or rules.boots_left > 0 or (rules.tick / 4) % 2 == 0
 
@@ -1076,9 +1146,53 @@ func _draw_mobs_and_items() -> void:
 			if lv.gem_x[id] >= 0 and not rules.gem_taken.has(id):
 				var shine := int(anim_t * 6.0 + id) % 8 == 0
 				_sprite_at(gem_tex[1 if shine else 0], Vector2(_sx(lv.gem_x[id]), _sy(lv.gem_y(id)) + 12.0), false)
+		if rules.stomp and lv.is_rest(k) and not rules.picked.has(k):
+			_draw_offers(k)
 	for c in corpses:
 		var drop: float = 600.0 * c.t * c.t if c.fall else 0.0
 		_sprite_at(c.tex, Vector2(_sx(c.x), _sy(c.y) + drop), c.flip)
+
+## 休息層還沒選：每塊平台上飄一個大圖示，下面寫名字和拿了會變幾級
+func _draw_offers(k: int) -> void:
+	var lv: Levels = rules.levels
+	var ids := rules.offers(k)
+	var y := _snap(_sy(lv.level_y(k)))
+	for i in ids.size():
+		var p: int = lv.plat_first[k] + i
+		var cx := _snap(_sx(lv.plat_center(p)))
+		var bob := PX * 2 if int(anim_t * 3.0 + i) % 2 == 0 else 0.0
+		draw_texture_rect(power_tex[ids[i]][0], Rect2(cx - 36.0, y - 90.0 + bob, 72, 72), false)
+		_outlined(PowerArt.title(ids[i]), Vector2(cx, y + 60.0), Color("f4f4f4"))
+		if ids[i] != Rules.Power.GIFT:
+			var have: int = rules.powers[ids[i]]
+			PowerArt.pips(self, Vector2(cx, y + 75.0), Rules.POWER_MAX, have, have if int(anim_t * 4.0) % 2 == 0 else -1, 21.0)
+
+## 往外擴的方塊圈
+func _draw_rings() -> void:
+	for r in rings:
+		var share: float = r.t / RING_TIME
+		var at := Vector2(_sx(r.x), _sy(r.y))
+		var size := PX * (4 - int(share * 3.0))
+		for i in 20:
+			var p: Vector2 = (at + Vector2.from_angle(TAU * i / 20.0) * r.r * (0.3 + 0.7 * share)).snapped(Vector2(PX, PX))
+			draw_rect(Rect2(p - Vector2(size, size) / 2, Vector2(size, size)).abs(), RING_COLS[mini(int(share * 3.0), 2)])
+
+## 手上的能力：愛心下面一排，圖示下面是等級點。有次數的能力點數是剩幾次，用完整個變暗。回傳道具從哪裡接著排
+func _draw_powers(y: float) -> float:
+	var x := TILE + 12.0
+	for id in rules.powers.size():
+		var lv: int = rules.powers[id]
+		if lv == 0:
+			continue
+		var left: int = lv
+		if id == Rules.Power.CRUSH:
+			left = rules.crush_left
+		elif id == Rules.Power.SAVE:
+			left = rules.saves_left
+		draw_texture_rect(power_tex[id][0 if left > 0 else 1], Rect2(x, y, 36, 36), false)
+		PowerArt.pips(self, Vector2(x + 18.0, y + 42.0), lv, left)
+		x += 48.0
+	return x
 
 ## 左上角：身上有效的道具，有時限的下面加一條倒數
 ## 左上角：剩幾條命。剛掉的那顆閃幾下才變暗
@@ -1090,8 +1204,8 @@ func _draw_hearts() -> void:
 
 ## 身上的道具：愛心下面一排
 func _draw_active_items() -> void:
-	var x := TILE + 12.0
 	var y := _snap(ceiling_y + TILE + 54)
+	var x := _draw_powers(y)
 	for it in [[Levels.Item.HELMET, 1 if rules.helmet else 0, 0], [Levels.Item.CLOCK, rules.clock_left, Rules.CLOCK_TICKS],
 			[Levels.Item.BOOTS, rules.boots_left, Rules.BOOTS_TICKS]]:
 		if it[1] <= 0:
@@ -1111,6 +1225,13 @@ func _draw_dive() -> void:
 		var sz := tex.get_size() * PX
 		draw_texture_rect(tex, Rect2(Vector2(_snap(_sx(ghosts[i].x) - sz.x / 2), _snap(_sy(ghosts[i].y) - sz.y)), sz), false,
 			[C_HURT, C_MOB, C_SPRING, C_SPRING][i])
+	_draw_rings()
+	if rules.powers[Rules.Power.WIDE] > 0 and rules.on_plat < 0 and rules.vy > 0:   # 大腳：腳下的橫線就是踩得到的寬度
+		var half := _snap((Rules.STRING_HIT_W + rules.powers[Rules.Power.WIDE] * Rules.WIDE_STEP) / SUB - 24.0)
+		var foot := _player_screen().snapped(Vector2(PX, PX))
+		for side in [-1.0, 1.0]:
+			draw_rect(Rect2(foot + Vector2(side * half - (0.0 if side < 0 else 12.0), 0), Vector2(12, PX * 2)), C_GEM)
+		draw_rect(Rect2(foot + Vector2(-half + 12.0, PX), Vector2(half * 2 - 24.0, PX)), C_ITEM)
 	for w in pops:
 		_outlined(w.text, w.p, w.col)
 	for g in loot:
@@ -1221,8 +1342,14 @@ func _autotest_step(delta: float) -> void:
 	if state == State.PLAYING:
 		for e in rules.events:
 			var key: String = e[0] + (str(rules.levels.item_kind[e[1]]) if e[0] == "item" else "")
-			if e[0] in ["stomp", "item", "helmet", "slam", "smash", "life", "bank", "lost"] and not auto_events.has(key):
+			if e[0] in ["power", "blast", "blast_mob", "boom", "save", "stomp", "item", "helmet", "slam", "smash", "life", "bank", "lost"] and not auto_events.has(key):
 				auto_events[key] = auto_t + 0.12   # 晚幾格再拍，特效才出來
+		if rules.stomp and rules.levels.is_rest(rules.deepest + 3) and not auto_events.has("rest"):
+			auto_events.rest = auto_t
+		if rules.stomp and rules.on_plat >= 0 and rules.levels.is_rest(rules.on_level + 1) and not auto_events.has("pad"):
+			auto_events.pad = auto_t + 0.1
+		if rules.powers[Rules.Power.WIDE] > 0 and rules.on_plat < 0 and rules.vy > 60 and not auto_events.has("wide"):
+			auto_events.wide = auto_t
 	for key in auto_events:
 		if auto_t >= auto_events[key] and not shots_done.has(key):
 			shots_done[key] = true

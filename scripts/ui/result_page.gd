@@ -4,6 +4,8 @@ extends "res://scripts/ui/pixel_page.gd"
 ## 連續墜落的局（run.dive）比的是分數，下半部換成這局的精彩數字。
 ## 動畫走完大約 2 秒，點畫面任何地方可以直接跳到最後；按鈕 0.4 秒後就能按。
 
+const PowerArt := preload("res://scripts/ui/power_art.gd")
+
 signal cue(sound: String)        # 該播哪個音效（main.gd 接去播）
 
 const LOCK := 0.4                # 剛跳出來這段時間不收按鈕：死掉時手指還按在畫面上
@@ -25,6 +27,7 @@ var cause := ""
 var hero := {}
 var ad_h := 0.0                  # 最上面留給橫幅廣告的高度，0 是沒有
 var ground: Texture2D            # 城堡圖集，草地平台在左上角
+var power_tex := []
 var _cards_seen := 0
 var _counted := false
 var _tick_shown := -1
@@ -34,6 +37,7 @@ func setup_art(atlas: Texture2D) -> void:
 	for n in ["bounce_0", "idle_0", "dying_1", "dying_2"]:
 		hero[n] = load("res://assets/player/%s.png" % n)
 	ground = atlas
+	power_tex = PowerArt.load_tex()
 
 
 func show_run(result: Dictionary, save: RefCounted, death_text: String, banner_h: float = 0.0) -> void:
@@ -205,7 +209,11 @@ func _gap_text() -> String:
 func _draw_highlights(y: float) -> void:
 	if t < COUNT_TO:
 		return
-	_text("這局的精彩", W / 2, y, C_DIM)
+	var powers: Array = run.get("powers", [])
+	if powers.any(func(v): return v > 0):
+		_draw_powers(powers, y)
+	else:
+		_text("這局的精彩", W / 2, y, C_DIM)
 	var cell := Vector2((W - MARGIN * 2 - CARD_GAP * 2) / 2.0, CARD_H)
 	var list := [["最高連續", run.chain], ["一次最深", run.fall], ["寶石", run.gems], ["撞碎", run.smashed]]
 	if run.get("stomp", false):
@@ -219,6 +227,15 @@ func _draw_highlights(y: float) -> void:
 		var px := 72 if text_w(s, 72) <= cell.x - 36.0 - text_w(list[i][0]) - 12.0 else 36
 		_text(list[i][0], r.position.x + 18.0, r.get_center().y - font.get_height(36) / 2.0, C_DIM, 36, -1)
 		_text(s, r.end.x - 18.0, r.get_center().y - font.get_height(px) / 2.0, C_TEXT, px, 1)
+
+
+## 踩怪連擊：這局拿到的能力，放在「這局的精彩」那行的位置
+func _draw_powers(powers: Array, y: float) -> void:
+	var have := range(powers.size()).filter(func(i): return powers[i] > 0)
+	for i in have.size():
+		var cx := _snap(W / 2 + (i - (have.size() - 1) / 2.0) * 60.0)
+		_pic(power_tex[have[i]][0], Vector2(cx - 18.0, y - 6.0), PX)
+		PowerArt.pips(self, Vector2(cx, _snap(y + 33.0)), powers[have[i]], powers[have[i]])
 
 
 func _draw_cards(y: float, bottom: float) -> void:

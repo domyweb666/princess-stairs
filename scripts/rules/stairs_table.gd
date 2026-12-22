@@ -21,6 +21,9 @@ var item_weight: PackedInt64Array = [1, 1, 1]   # 頭盔、時鐘、鐵靴的抽
 var dive: bool = false                        # 連續墜落玩法（data/stairs_dive.json）：level_ms 變成天花板往下追的速度
 var stomp: bool = false                       # 踩怪往下打玩法（data/stairs_stomp.json）：畫面和天花板跟連續墜落一樣，另外有飄著的怪物
 var fly_permille: PackedInt64Array = []      # 踩怪往下打：這層飄著一隻怪物的機率；沒寫就是 0
+var rest_every: int = 0                       # 踩怪往下打：每幾樓一個休息層（三塊平台各擺一個能力）；沒寫就是沒有
+var bank_px: PackedInt64Array = []           # 踩怪往下打：領獎時一隻把天花板震退幾 px；能力越拿越多，越深震得越少才追得上；沒寫就是 130
+var far_px: PackedInt64Array = []            # 踩怪往下打：天花板最多被甩開幾 px，越深跟得越緊；沒寫就是 744
 var gem_permille: PackedInt64Array = []      # 從這塊安全平台往下排一條寶石路線的機率；沒寫就是 0
 var errors: PackedStringArray = []
 
@@ -51,6 +54,11 @@ func _read(d: Dictionary) -> void:
 	mob_speed_px = _read_curve(d, "mob_speed_px", 20, 300) if d.has("mob_speed_px") else PackedInt64Array([0, 90])
 	gem_permille = _read_curve(d, "gem_permille", 0, 1000) if d.has("gem_permille") else PackedInt64Array([0, 0])
 	fly_permille = _read_curve(d, "fly_permille", 0, 1000) if d.has("fly_permille") else PackedInt64Array([0, 0])
+	bank_px = _read_curve(d, "bank_px", 0, 300) if d.has("bank_px") else PackedInt64Array([0, 130])
+	far_px = _read_curve(d, "far_px", 380, 744) if d.has("far_px") else PackedInt64Array([0, 744])
+	rest_every = int(d.get("rest_every", 0)) if stomp else 0
+	if rest_every != 0 and (rest_every < 10 or Array(gem_permille).slice(1).any(func(v): return v is int and v > 0)):
+		errors.append("rest_every 至少要 10，而且不能跟寶石路線（gem_permille）一起用")
 	if d.has("item_weight"):
 		item_weight = PackedInt64Array()
 		for w in d.item_weight:
@@ -134,6 +142,14 @@ func get_item(level: int) -> int:
 
 func get_fly(level: int) -> int:
 	return lerp_table(fly_permille, level)
+
+
+func get_bank(level: int) -> int:
+	return lerp_table(bank_px, level)
+
+
+func get_far(level: int) -> int:
+	return lerp_table(far_px, level)
 
 
 func get_gem(level: int) -> int:
