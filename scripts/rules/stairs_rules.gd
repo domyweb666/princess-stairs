@@ -63,6 +63,16 @@ const CHAIN_MAX: int = 9                      # 加倍最多 1 + 9 = 10 倍
 const KILL_SCORE: int = 5
 const GEMS_PER_LIFE: int = 50                 # 每 50 顆補一條命，滿血就換成分數
 
+# 踩怪往下打玩法（table.stomp，建立在連續墜落上面）：在空中一直踩怪、不落地，這一串越來越值錢；
+# 踩到平台才領獎，領獎前受傷就全沒了
+const STRING_BOUNCE: int = -122               # 踩怪彈高約 58 px，在空中約半秒可以挑下一隻
+const STRING_HIT_W: int = 40 * SUB            # 從上面踩的時候寬容一點
+const STRING_GLOW: int = 3                    # 一串踩到第幾隻開始發光，尖刺也踩得碎
+const STRING_POINT: int = 2                   # 一串裡的第 n 隻值 n × 這麼多分
+const STRING_TOP: int = 10                    # 第幾隻之後不再加價
+const STRING_FREEZE: int = 3                  # 踩到那一下停格
+const BANK_PUSH: int = 130 * SUB              # 領獎時一隻把天花板震退多遠
+
 var levels: Levels
 var tick: int = 0
 var camera_y: int = 0
@@ -99,6 +109,10 @@ var best_chain: int = 0
 var best_fall: int = 0
 var score: int = 0
 var gems: int = 0
+var stomp: bool = false
+var pot: int = 0                        # 這一串還沒領的分數
+var best_pot: int = 0
+var big_strings: int = 0                # 領過幾次發光以上的串，量手感用
 var smashes: int = 0
 var freeze_left: int = 0
 var smashed: Dictionary = {}            # 平台編號 -> true
@@ -120,6 +134,7 @@ func _init(shared_levels: Levels, start_level: int = 0) -> void:
 	x = levels.plat_center(on_plat)
 	feet = levels.level_y(start_level)
 	dive = levels.table.dive
+	stomp = levels.table.stomp
 	ceil_y = camera_y
 	deepest = start_level
 	_ensure_generated()
@@ -167,6 +182,9 @@ func clone() -> RefCounted:
 		c.freeze_left = freeze_left
 		c.smashed = smashed.duplicate()
 		c.gem_taken = gem_taken.duplicate()
+		c.pot = pot
+		c.best_pot = best_pot
+		c.big_strings = big_strings
 	return c
 
 
@@ -183,8 +201,9 @@ func floor_count() -> int:
 
 ## 狀態指紋：比兩局是不是一模一樣
 func state_hash() -> int:
+	var extra: Array = [pot, best_pot, big_strings] if stomp else []
 	return hash([tick, camera_y, cam_acc, x, feet, vy, on_plat, hp, invuln, death, levels.plat_left.size(),
-		kills, items_got, helmet, clock_left, boots_left, breather_left, knock_level, ceil_y, score, chain, fall_n, gems])
+		kills, items_got, helmet, clock_left, boots_left, breather_left, knock_level, ceil_y, score, chain, fall_n, gems] + extra)
 
 
 func is_broken(p: int) -> bool:
@@ -224,6 +243,8 @@ func step(action: int) -> void:
 	_touch_mobs(old_feet)
 	_ceiling()
 	_stand_on_spike()
+	if stomp and on_plat >= 0 and chain > 0:      # 放在受傷判定後面：踩到尖刺就領不到
+		_bank()
 	_count_down()
 	if feet - BODY_H > camera_y + PLAY_H:
 		_fall_out()
@@ -322,14 +343,19 @@ func _touch_mobs(old_feet: int) -> void:
 		var h: int = BAT_H if kind == Levels.Mob.BAT else SLIME_H
 		if feet <= bottom - h or feet - BODY_H + HEAD_SLACK >= bottom:
 			continue
-		if absi(x - levels.mob_x(k, tick)) > MOB_HIT_W:
-			continue
 		var from_above: bool = feet > old_feet and old_feet <= bottom - h / 2
+		if absi(x - levels.mob_x(k, tick)) > (STRING_HIT_W if stomp and from_above else MOB_HIT_W):
+			continue
 		if from_above or boots_left > 0:
 			mob_dead[k] = tick
 			kills += 1
 			events.append(["stomp", k])
-			if dive:
+			if stomp:
+				if on_plat >= 0:              # 站著（鐵靴）碰死的不算一串
+					score += KILL_SCORE
+				else:
+					_add_string()
+			elif dive:
 				score += KILL_SCORE * mult()
 				if glowing():             # 發光時直接穿過去
 					_add_chain()
@@ -337,18 +363,22 @@ func _touch_mobs(old_feet: int) -> void:
 				fall_n = 0
 			if from_above:
 				on_plat = -1
-				vy = STOMP_VY
+				vy = STRING_BOUNCE if stomp else STOMP_VY
 				feet = bottom - h
 		else:
 			_hurt(Death.MOB)
 
 
 func glowing() -> bool:
+	if stomp:
+		return on_plat < 0 and chain >= STRING_GLOW
 	return dive and on_plat < 0 and fall_n >= GLOW_LAYERS
 
 
 ## 現在一層算幾分
 func mult() -> int:
+	if stomp:
+		return 1
 	return 1 + chain
 
 
@@ -356,6 +386,37 @@ func _add_chain() -> void:
 	chain = mini(chain + 1, CHAIN_MAX)
 	chain_left = CHAIN_TICKS
 	best_chain = maxi(best_chain, chain)
+
+
+## 這一串多踩一隻
+func _add_string() -> void:
+	chain += 1
+	best_chain = maxi(best_chain, chain)
+	pot += mini(chain, STRING_TOP) * STRING_POINT
+	freeze_left = STRING_FREEZE
+
+
+## 踩到平台：把這一串領走，天花板照隻數震退
+func _bank() -> void:
+	events.append(["bank", pot, chain])
+	score += pot
+	best_pot = maxi(best_pot, pot)
+	big_strings += int(chain >= STRING_GLOW)
+	ceil_y = maxi(ceil_y - chain * BANK_PUSH, feet - CEIL_FAR)
+	for i in chain:
+		_get_gem()
+	chain = 0
+	pot = 0
+
+
+func _get_gem() -> void:
+	gems += 1
+	if gems % GEMS_PER_LIFE == 0:
+		if hp < LIVES:
+			hp += 1
+			events.append(["life", 0])
+		else:
+			score += GEMS_PER_LIFE
 
 
 ## 連續墜落：畫面跟著人，天花板照難度表的速度往下追，但不會被甩開太遠
@@ -387,9 +448,12 @@ func _pass_level(k: int) -> void:
 func _smash(p: int) -> void:
 	smashed[p] = true
 	smashes += 1
-	_add_chain()
+	if stomp:
+		_add_string()
+	else:
+		_add_chain()
 	fall_n = 0
-	vy = SMASH_VY
+	vy = STRING_BOUNCE if stomp else SMASH_VY
 	freeze_left = FREEZE_TICKS
 	events.append(["smash", p])
 
@@ -404,15 +468,9 @@ func _take_gems() -> void:
 			if feet < gy - ITEM_HIT_H or feet - BODY_H > gy + ITEM_HIT_H:
 				continue
 			gem_taken[id] = true
-			gems += 1
 			score += mult()
 			events.append(["gem", id])
-			if gems % GEMS_PER_LIFE == 0:
-				if hp < LIVES:
-					hp += 1
-					events.append(["life", id])
-				else:
-					score += GEMS_PER_LIFE
+			_get_gem()
 
 
 func _scroll() -> void:
@@ -483,7 +541,8 @@ func _fall() -> void:
 	if on_plat >= 0:
 		feet = levels.level_y(on_level)
 		return
-	vy = mini(vy + GRAVITY, mini(VY_MAX + maxi(fall_n - GLOW_LAYERS, 0) * RUSH_GAIN, RUSH_MAX))
+	var rush: int = 0 if stomp else maxi(fall_n - GLOW_LAYERS, 0) * RUSH_GAIN
+	vy = mini(vy + GRAVITY, mini(VY_MAX + rush, RUSH_MAX))
 	var old_feet: int = feet
 	feet += vy
 	if vy <= 0:
@@ -503,7 +562,7 @@ func _fall() -> void:
 			if dive and k != on_level:
 				_pass_level(k)
 			_land(p, k, ly)
-			if slam:
+			if slam and not stomp:
 				_slam(p)
 			fall_n = 0
 			drop_n = 0
@@ -575,6 +634,9 @@ func _hurt(source: int) -> void:
 	if invuln > 0:
 		return
 	hp_lost += 1
+	if pot > 0:
+		events.append(["lost", pot])
+	pot = 0
 	chain = 0
 	chain_left = 0
 	fall_n = 0

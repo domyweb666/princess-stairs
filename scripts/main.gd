@@ -7,6 +7,7 @@ const Rules := preload("res://scripts/rules/stairs_rules.gd")
 const Levels := preload("res://scripts/rules/stairs_levels.gd")
 const Table := preload("res://scripts/rules/stairs_table.gd")
 const Bot := preload("res://scripts/lab/stairs_bot.gd")
+const StompBot := preload("res://scripts/lab/stomp_bot.gd")
 const Audio := preload("res://scripts/audio.gd")
 const Ach := preload("res://scripts/achievements.gd")
 const Store := preload("res://scripts/save_store.gd")
@@ -77,6 +78,9 @@ const C_DUST := Color("94b0c2")     # 落地灰塵
 const C_SPRING := Color("ffcd75")   # 彈簧
 const C_PLANK := Color("566c86")    # 翻板碎屑
 const C_HURT := Color("b13e53")     # 死亡
+const C_LOST := Color("ef7d57")     # 這一串沒領到
+const LOOT_MAX := 14                # 領獎最多噴幾顆寶石的圖
+const LOOT_FLY := 0.45              # 噴出來多久後飛向左上角
 const C_GEM := Color("73eff7")      # 寶石
 
 enum State { TITLE, PLAYING, DEAD }
@@ -89,7 +93,7 @@ var hud_top := 40.0
 
 # 規則
 var table: Table
-var tables := {}                 # 玩法 -> 難度表：false 原本、true 連續墜落
+var tables := {}                 # 玩法（Store.MODES）-> 難度表
 var rules: Rules
 var run_seed := 0
 var start_floor := 1             # debug build 才能改
@@ -136,6 +140,8 @@ var ghosts: Array = []                 # 發光時的殘影：最近幾拍的世
 var hints := {}                        # 第一次玩才有的提示，講過就不再講
 var gem_run := 0                       # 連續吃到第幾顆，音越來越高
 var gem_run_t := 0.0
+var smash_t := 0.0                    # 踩怪連擊：頭上「踩碎！」還要留多久
+var loot: Array = []                   # 領獎噴出來的寶石：{"p", "v", "t"}
 var pops: Array = []                   # 飄起來的加分字：{"text", "p", "t", "col"}
 var lbl_banner: Label
 var banner_t := 0.0
@@ -159,7 +165,7 @@ var show_hitbox := false         # debug build 按 H 開關：把真正的判定
 var autotest := false
 var auto_t := 0.0
 var shots_done := {}
-var bot: Bot
+var bot: RefCounted              # Bot 或 StompBot
 var auto_tier := "一般"         # --tier=高手 可以換
 var auto_events := {}            # 每種事件第一次發生時截一張圖
 
@@ -177,16 +183,18 @@ func _ready() -> void:
 			auto_tier = a.split("=")[1]
 	if autotest or "--ads=off" in args:
 		ads_on = false
-	tables = {false: Table.load_file("res://data/stairs.json"), true: Table.load_file("res://data/stairs_dive.json")}
+	tables = {"classic": Table.load_file("res://data/stairs.json"), "dive": Table.load_file("res://data/stairs_dive.json"),
+		"stomp": Table.load_file("res://data/stairs_stomp.json")}
 	audio = Audio.new()
 	add_child(audio)
 	store = Store.new(save_path)
 	store.read_only = autotest
 	store.load_file(Ach.LIST.map(func(a): return a.id))
 	Ach.backfill(store)
-	if "--dive" in args or "--classic" in args:
-		store.dive = "--dive" in args
-	table = tables[store.dive]
+	for m in Store.MODES:            # --classic、--dive、--stomp
+		if "--" + m in args:
+			store.mode = m
+	table = tables[store.mode]
 	audio.music_on = store.music_on
 	audio.sfx_on = store.sfx_on
 	if autotest and not "--sound" in args:
@@ -277,9 +285,9 @@ func _on_resize() -> void:
 			_update_banner()
 		_place_pickup()
 
-## 連續墜落玩法右上角有兩行字，提示要再低一點
+## 算分數的玩法右上角有兩行字，提示要再低一點
 func _place_pickup() -> void:
-	lbl_pickup.position = Vector2(0, _snap(ceiling_y + TILE * (6 if store.dive else 4)))
+	lbl_pickup.position = Vector2(0, _snap(ceiling_y + TILE * (4 if store.mode == "classic" else 6)))
 
 ## 角色動畫：assets/player/ 每格一張同樣大小的圖，腳底貼齊底邊（tools/art/draw_hero.py 產生）
 ## 穿戴道具時換整套圖：_h 頭盔、_b 鐵靴、_hb 兩個都有；死亡動畫只有普通版
@@ -369,7 +377,7 @@ func _reset_world() -> void:
 	else:
 		run_seed = randi() & 0x7fffffff
 	ach = Ach.new()
-	table = tables[store.dive]
+	table = tables[store.mode]
 	var levels := Levels.new(run_seed, table)
 	rules = Rules.new(levels, start_floor - 1)
 	floor_count = rules.floor_count()
@@ -382,6 +390,8 @@ func _reset_world() -> void:
 	corpses.clear()
 	ghosts.clear()
 	pops.clear()
+	loot.clear()
+	smash_t = 0.0
 	gem_run_t = 0.0
 	pickup_t = 0.0
 	heart_t = 0.0
@@ -399,7 +409,7 @@ func _reset_world() -> void:
 	sprite.modulate = Color.WHITE
 	sprite.play("idle")
 	if autotest:
-		bot = Bot.new(auto_tier, run_seed)
+		bot = StompBot.new(auto_tier, run_seed) if rules.stomp else Bot.new(auto_tier, run_seed)
 		bot.bold = 200
 
 func _theme_for(f: int) -> int:
@@ -436,8 +446,8 @@ func _start_game() -> void:
 	ads.hide_banner()
 	title_page.close()
 	state = State.PLAYING
-	hints = {} if rules.dive and store.dive_best == 0 else {"start": true, "glow": true}
-	_hint("start", "跟著寶石跳下去！")
+	hints = {} if rules.dive and store.top() == 0 else {"start": true, "glow": true, "bank": true}
+	_hint("start", "跳下去踩怪物！" if rules.stomp else "跟著寶石跳下去！")
 
 func _die() -> void:
 	state = State.DEAD
@@ -464,15 +474,18 @@ func _die() -> void:
 		result = Ach.new().finish(rules, Store.new())
 		result.merge({"old_best": store.best, "record": false, "got": []}, true)
 
-## 連續墜落玩法只記最高分，不算樓層紀錄、不給成就（試玩中）
+## 連續墜落、踩怪連擊只記最高分，不算樓層紀錄、不給成就（試玩中）
 func _finish_dive() -> void:
-	var old: int = store.dive_best
+	var old: int = store.top()
 	var count: bool = start_floor == 1
-	result = {"dive": true, "floor": rules.floor_count(), "score": rules.score, "old_best": old, "record": count and rules.score > old,
+	result = {"dive": true, "stomp": rules.stomp, "pot": rules.best_pot, "floor": rules.floor_count(), "score": rules.score, "old_best": old, "record": count and rules.score > old,
 		"kills": rules.kills, "items": rules.items_got, "seconds": rules.tick / 60, "death": rules.death, "got": [],
 		"chain": rules.best_chain, "fall": rules.best_fall, "gems": rules.gems, "smashed": rules.smashes}
 	if count:
-		store.dive_best = maxi(old, rules.score)
+		if rules.stomp:
+			store.stomp_best = maxi(old, rules.score)
+		else:
+			store.dive_best = maxi(old, rules.score)
 		store.totals.games += 1        # 廣告看總局數
 		store.ad_rounds += 1
 		store.save()
@@ -601,7 +614,7 @@ func _on_tap(at: Vector2) -> void:
 			"badges":
 				_open_badges()
 			"mode":
-				store.dive = not store.dive
+				store.turn_mode(-1 if at.x < title_page.buttons.mode.get_center().x else 1)
 				audio.play("land")
 				_save()
 				_reset_world()
@@ -713,14 +726,21 @@ func _handle_events() -> void:
 				audio.play("break")
 				audio.play("stomp", 1.2)
 				shake = 15.0
-				_pop("撞碎！×%d" % rules.mult())
+				if rules.stomp:
+					smash_t = 0.5      # 跟著頭走，不會跟隻數疊在一起
+				else:
+					_pop("撞碎！×%d" % rules.mult())
 				for x in range(lv.plat_left[p] + TILE_W / 2, lv.plat_right[p], TILE_W):
 					_burst(Vector2(_sx(x), _plat_y(p) + 9.0), C_MOB if x / TILE_W % 2 == 0 else C_HURT, 4, 420.0, 1100.0, PX * 3)
 			"rescue":
 				_burst(_player_screen() - Vector2(0, BODY_H / 2), C_ITEM, 14, 260.0, 0.0, PX * 2)
 			"stomp":
-				audio.play("stomp")
+				audio.play("stomp", pow(2.0, clampi(rules.chain - 1, 0, 12) / 12.0) if rules.stomp else 1.0)   # 一隻比一隻高
 				_stomp_fx(p)
+			"bank":                    # [事件, 領到幾分, 踩了幾隻]
+				_bank_fx(p, e[2])
+			"lost":
+				_pop("%d 分沒領到！" % p, C_LOST)
 			"item":
 				audio.play(ITEMS[lv.item_kind[p]].name)
 				lbl_pickup.text = ITEMS[lv.item_kind[p]].text
@@ -745,15 +765,27 @@ func _hint(key: String, text: String) -> void:
 		lbl_pickup.text = text
 		pickup_t = 2.0
 
-func _pop(text: String) -> void:
-	pops.append({"text": text, "p": _player_screen() - Vector2(0, BODY_H + 60.0), "t": 0.0})
+func _pop(text: String, col: Color = C_SPRING) -> void:
+	pops.append({"text": text, "p": _player_screen() - Vector2(0, BODY_H + 60.0), "t": 0.0, "col": col})
+
+## 落地領獎：加分字，寶石一顆一顆噴出來再飛進左上角
+func _bank_fx(points: int, count: int) -> void:
+	_pop("+%d 分" % points)
+	_hint("bank", "落地就領獎！")
+	audio.play("gem", pow(2.0, mini(count, 12) / 12.0))
+	if count >= Rules.STRING_GLOW:
+		audio.play("milestone")
+		shake = minf(4.0 + count, 12.0)
+		_burst(_player_screen(), C_GEM, 12, 300.0, 700.0, PX * 2)
+	for i in mini(count, LOOT_MAX):
+		loot.append({"p": _player_screen() - Vector2(0, 30), "v": Vector2(randf_range(-260, 260), randf_range(-620, -360)), "t": -0.04 * i})
 
 ## 發光時留最近幾拍的位置，畫成一串殘影
 func _track_ghosts() -> void:
 	if not rules.glowing():
 		ghosts.clear()
 	else:
-		_hint("glow", "發光了！連尖刺都撞得碎")
+		_hint("glow", "發光了！連尖刺都踩得碎" if rules.stomp else "發光了！連尖刺都撞得碎")
 	if rules.glowing() and rules.tick % 2 == 0:
 		ghosts.append(Vector2i(rules.x, rules.feet))
 		if ghosts.size() > 4:
@@ -821,10 +853,19 @@ func _update_effects(delta: float) -> void:
 		pickup_t -= delta
 	heart_t = maxf(0.0, heart_t - delta)
 	gem_run_t = maxf(0.0, gem_run_t - delta)
+	smash_t = maxf(0.0, smash_t - delta)
 	for w in pops:
 		w.t += delta
 		w.p.y -= 90.0 * delta
 	pops = pops.filter(func(w): return w.t < 0.7)
+	for g in loot:
+		g.t += delta
+		if g.t > LOOT_FLY:
+			g.p = g.p.move_toward(_gem_icon() + Vector2(12, 24), 1500.0 * delta)
+		elif g.t > 0.0:
+			g.v.y += 1500.0 * delta
+			g.p += g.v * delta
+	loot = loot.filter(func(g): return g.t < LOOT_FLY or g.p.distance_to(_gem_icon() + Vector2(12, 24)) > 6.0)
 	lbl_pickup.visible = pickup_t > 0.0 and state == State.PLAYING
 	for c in corpses:
 		c.t += delta
@@ -1071,8 +1112,19 @@ func _draw_dive() -> void:
 		draw_texture_rect(tex, Rect2(Vector2(_snap(_sx(ghosts[i].x) - sz.x / 2), _snap(_sy(ghosts[i].y) - sz.y)), sz), false,
 			[C_HURT, C_MOB, C_SPRING, C_SPRING][i])
 	for w in pops:
-		_outlined(w.text, w.p, C_SPRING)
-	if rules.chain > 0:
+		_outlined(w.text, w.p, w.col)
+	for g in loot:
+		if g.t > 0.0:
+			_sprite_at(gem_tex[int(g.t * 12.0) % 2], g.p, false)
+	if rules.stomp:
+		if rules.chain > 0:       # 踩了幾隻、落地可以領多少
+			var head := _player_screen() + Vector2(0, -BODY_H - 36.0)
+			var col := C_SPRING if rules.glowing() else Color("f4f4f4")
+			_outlined("+%d" % rules.pot, head, col)
+			_outlined("%d 隻" % rules.chain, head + Vector2(0, -42.0), col)
+			if smash_t > 0.0:
+				_outlined("踩碎！", head + Vector2(0, -84.0), col)
+	elif rules.chain > 0:
 		var at := _player_screen() + Vector2(0, -BODY_H - 21.0)
 		draw_rect(Rect2(_snap(at.x - 27.0), _snap(at.y), 54, 9), C_BG)
 		draw_rect(Rect2(_snap(at.x - 24.0), _snap(at.y + 3.0), _snap(48.0 * rules.chain_left / Rules.CHAIN_TICKS), PX), C_SPRING)
@@ -1085,9 +1137,12 @@ func _outlined(text: String, at: Vector2, col: Color) -> void:
 	draw_string_outline(font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, 12, C_BG)
 	draw_string(font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, col)
 
-## 寶石數：愛心右邊
+## 寶石數的位置：愛心右邊
+func _gem_icon() -> Vector2:
+	return Vector2(TILE + 12.0 + Rules.LIVES * 36.0 + 18.0, _snap(ceiling_y + TILE + 12))
+
 func _draw_gem_count() -> void:
-	var at := Vector2(TILE + 12.0 + Rules.LIVES * 36.0 + 18.0, _snap(ceiling_y + TILE + 12))
+	var at := _gem_icon()
 	draw_texture_rect(gem_tex[0], Rect2(at, gem_tex[0].get_size() * PX), false)
 	var s := "%d/%d" % [rules.gems % Rules.GEMS_PER_LIFE, Rules.GEMS_PER_LIFE]
 	_outlined(s, at + Vector2(36.0 + font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x / 2, 27.0), Color("f4f4f4"))
@@ -1166,7 +1221,7 @@ func _autotest_step(delta: float) -> void:
 	if state == State.PLAYING:
 		for e in rules.events:
 			var key: String = e[0] + (str(rules.levels.item_kind[e[1]]) if e[0] == "item" else "")
-			if e[0] in ["stomp", "item", "helmet", "slam", "smash", "life"] and not auto_events.has(key):
+			if e[0] in ["stomp", "item", "helmet", "slam", "smash", "life", "bank", "lost"] and not auto_events.has(key):
 				auto_events[key] = auto_t + 0.12   # 晚幾格再拍，特效才出來
 	for key in auto_events:
 		if auto_t >= auto_events[key] and not shots_done.has(key):

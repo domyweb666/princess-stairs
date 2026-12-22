@@ -208,6 +208,8 @@ func _draw_highlights(y: float) -> void:
 	_text("這局的精彩", W / 2, y, C_DIM)
 	var cell := Vector2((W - MARGIN * 2 - CARD_GAP * 2) / 2.0, CARD_H)
 	var list := [["最高連續", run.chain], ["一次最深", run.fall], ["寶石", run.gems], ["撞碎", run.smashed]]
+	if run.get("stomp", false):
+		list = [["最長一串", run.chain], ["一次最多", run.pot], ["寶石", run.gems], ["踩碎", run.smashed]]
 	for i in list.size():
 		if t < CARDS_FROM + i * 0.12:
 			return

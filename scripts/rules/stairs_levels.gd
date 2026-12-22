@@ -53,6 +53,13 @@ const SLIME_FREE: int = 3 * CELL_W      # 史萊姆只在平台一側來回走�
 const BAT_ABOVE: int = 60 * SUB         # 蝙蝠腳底離這層平台多高：站著的人碰不到，掉下來的人會碰到
 const BAT_REACH: int = 108 * SUB        # 蝙蝠以平台為中心，左右各飛多遠
 const BAT_HALF_W: int = 24 * SUB
+# 踩怪往下打：飄著的怪物。排的時候盡量讓人踩完上一隻，不碰到平台就接得到下一隻
+const FLY_ABOVE: int = 53 * SUB         # 腳底離這層平台多高：站著的人碰不到；踩完彈起來也不會高過上一層
+const FLY_SWAY: int = 30 * SUB          # 左右各飄多遠
+const FLY_STEP: int = 150 * SUB         # 上一隻在上一層時，兩隻的中心最多差多遠（不碰東西大約飄得了 230 px）
+const FLY_STEP2: int = 190 * SUB        # 隔一層的話可以遠一點
+const FLY_CLEAR: int = 26 * SUB         # 離同一層平台的側面多遠，才不會踩完就掉在平台上
+const FLY_TRIES: int = 14
 const ITEM_ABOVE: int = 78 * SUB        # 道具中心離這層平台多高：在平台外側上空，吃完要飄回平台
 
 var table: Table
@@ -319,7 +326,11 @@ func _add_mob_and_item(level: int, l: int, r: int, kind: int) -> int:
 		_add_mob(Mob.SLIME, ml, ml + r - l - SLIME_HALF_W - SLIME_FREE, level_y(level), speed / 2, phase)
 		_add_item(level, Item.NONE, 0)
 		return side
-	if bat:
+	if table.stomp and int(rng.next_u32() % 1000) < table.get_fly(level):
+		bat = true                         # 有怪物的那層就不放道具
+		var at: int = _pick_fly_x(level, l, r, rng)
+		_add_mob(Mob.BAT, at - FLY_SWAY, at + FLY_SWAY, level_y(level) - FLY_ABOVE, speed, phase)
+	elif bat:
 		var c: int = (l + r) / 2
 		_add_mob(Mob.BAT, maxi(c - BAT_REACH, BAT_HALF_W), mini(c + BAT_REACH, WORLD_W - BAT_HALF_W), level_y(level) - BAT_ABOVE, speed, phase)
 	else:
@@ -335,6 +346,38 @@ func _add_mob_and_item(level: int, l: int, r: int, kind: int) -> int:
 				return 0
 	_add_item(level, Item.NONE, 0)
 	return 0
+
+
+## 飄著的怪物放哪：離上一隻（沒有就離上一層平台）飄得到的地方，避開這層平台的上空，
+## 而且中間不用穿過上一層的平台
+func _pick_fly_x(level: int, l: int, r: int, rng: Rng) -> int:
+	var lo: int = PLAYER_HALF_W + FLY_SWAY
+	var hi: int = WORLD_W - PLAYER_HALF_W - FLY_SWAY
+	var up: int = plat_first[maxi(level - 1, 0)]
+	var from: int = (plat_left[up] + plat_right[up]) / 2
+	var reach: int = (plat_right[up] - plat_left[up]) / 2 + FLY_STEP * 2 / 3
+	var chained: bool = false
+	for n in [1, 2]:
+		if level >= n and mob_kind[level - n] == Mob.BAT:
+			from = (mob_l[level - n] + mob_r[level - n]) / 2
+			reach = FLY_STEP if n == 1 else FLY_STEP2
+			chained = n == 1
+			break
+	var best: int = clampi(from, lo, hi)
+	var best_bad: int = 99
+	for i in FLY_TRIES:
+		var x: int = clampi(from - reach + int(rng.next_u32() % (reach * 2 + 1)), lo, hi)
+		var bad: int = 0
+		if x + FLY_SWAY > l - FLY_CLEAR and x - FLY_SWAY < r + FLY_CLEAR:
+			bad += 2
+		if chained and mini(x, from) < plat_right[up] + FOOT_HALF and maxi(x, from) > plat_left[up] - FOOT_HALF:
+			bad += 1
+		if bad < best_bad:
+			best_bad = bad
+			best = x
+		if bad == 0:
+			break
+	return best
 
 
 ## 史萊姆空出來的那一側：人走得出去，而且從上一塊安全平台落得到

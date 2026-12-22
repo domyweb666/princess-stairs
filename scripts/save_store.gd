@@ -4,10 +4,12 @@ extends RefCounted
 
 const PATH := "user://save.cfg"
 const NUM_MAX := 1000000000     # 超過這個數字只可能是檔案被改過
+const MODES := ["classic", "dive", "stomp"]      # 原本、連續墜落、踩怪連擊；標題照這個順序換
 
 var best := 0
-var dive := true                 # 目前選的玩法：true 連續墜落、false 原本
+var mode := "dive"               # 目前選的玩法，MODES 其中一個
 var dive_best := 0               # 連續墜落的最高分
+var stomp_best := 0              # 踩怪連擊的最高分
 var music_on := true
 var sfx_on := true
 var totals := {"games": 0, "floors": 0, "kills": 0}
@@ -37,8 +39,13 @@ func load_file(known_ids: Array) -> void:
 		problem = "存檔壞掉了，紀錄從 0 開始"
 		return
 	best = _num(cf, "game", "best")
-	dive = _flag(cf, "game", "dive")
+	var m: Variant = cf.get_value("game", "mode", "")
+	if m is String and m in MODES:
+		mode = m
+	else:                            # 只有兩種玩法時的存檔記的是「是不是連續墜落」
+		mode = "dive" if _flag(cf, "game", "dive") else "classic"
 	dive_best = _num(cf, "game", "dive_best")
+	stomp_best = _num(cf, "game", "stomp_best")
 	music_on = _flag(cf, "sound", "music")
 	sfx_on = _flag(cf, "sound", "sfx")
 	for key in totals:
@@ -51,13 +58,24 @@ func load_file(known_ids: Array) -> void:
 				unseen[id] = true
 
 
+## 換到下一種（d = 1）或上一種（d = -1）玩法
+func turn_mode(d: int) -> void:
+	mode = MODES[posmod(MODES.find(mode) + d, MODES.size())]
+
+
+## 目前這種玩法的最高紀錄：原本看樓層，另外兩種看分數
+func top() -> int:
+	return {"classic": best, "dive": dive_best, "stomp": stomp_best}[mode]
+
+
 func save() -> void:
 	if read_only:
 		return
 	var cf := ConfigFile.new()
 	cf.set_value("game", "best", best)
-	cf.set_value("game", "dive", dive)
+	cf.set_value("game", "mode", mode)
 	cf.set_value("game", "dive_best", dive_best)
+	cf.set_value("game", "stomp_best", stomp_best)
 	cf.set_value("sound", "music", music_on)
 	cf.set_value("sound", "sfx", sfx_on)
 	for key in totals:

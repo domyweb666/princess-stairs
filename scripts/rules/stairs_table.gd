@@ -19,6 +19,8 @@ var item_permille: PackedInt64Array = []     # 這層放道具的機率；沒寫
 var mob_speed_px: PackedInt64Array = []      # 怪物每秒走幾像素
 var item_weight: PackedInt64Array = [1, 1, 1]   # 頭盔、時鐘、鐵靴的抽選權重
 var dive: bool = false                        # 連續墜落玩法（data/stairs_dive.json）：level_ms 變成天花板往下追的速度
+var stomp: bool = false                       # 踩怪往下打玩法（data/stairs_stomp.json）：畫面和天花板跟連續墜落一樣，另外有飄著的怪物
+var fly_permille: PackedInt64Array = []      # 踩怪往下打：這層飄著一隻怪物的機率；沒寫就是 0
 var gem_permille: PackedInt64Array = []      # 從這塊安全平台往下排一條寶石路線的機率；沒寫就是 0
 var errors: PackedStringArray = []
 
@@ -40,6 +42,7 @@ static func load_file(path: String) -> RefCounted:
 func _read(d: Dictionary) -> void:
 	version = int(d.get("version", 0))
 	dive = d.get("dive", false) == true
+	stomp = dive and d.get("stomp", false) == true
 	level_ms = _read_curve(d, "level_ms", FLOOR_LEVEL_MS, 100000)
 	plat_w_px = _read_curve(d, "plat_w_px", FLOOR_PLAT_W, CEIL_PLAT_W)
 	bat_permille = _read_curve(d, "bat_permille", 0, 1000) if d.has("bat_permille") else PackedInt64Array([0, 0])
@@ -47,6 +50,7 @@ func _read(d: Dictionary) -> void:
 	item_permille = _read_curve(d, "item_permille", 0, 1000) if d.has("item_permille") else PackedInt64Array([0, 0])
 	mob_speed_px = _read_curve(d, "mob_speed_px", 20, 300) if d.has("mob_speed_px") else PackedInt64Array([0, 90])
 	gem_permille = _read_curve(d, "gem_permille", 0, 1000) if d.has("gem_permille") else PackedInt64Array([0, 0])
+	fly_permille = _read_curve(d, "fly_permille", 0, 1000) if d.has("fly_permille") else PackedInt64Array([0, 0])
 	if d.has("item_weight"):
 		item_weight = PackedInt64Array()
 		for w in d.item_weight:
@@ -126,6 +130,10 @@ func get_slime(level: int) -> int:
 
 func get_item(level: int) -> int:
 	return lerp_table(item_permille, level)
+
+
+func get_fly(level: int) -> int:
+	return lerp_table(fly_permille, level)
 
 
 func get_gem(level: int) -> int:
