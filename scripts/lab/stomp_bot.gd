@@ -158,7 +158,7 @@ static func run_plan(r: Rules, plan: PackedInt64Array) -> Rules:
 
 
 static func _worth(r: Rules, sim: Rules, greed: int, want: int) -> int:
-	if sim.hp < r.hp or (r.helmet and not sim.helmet):
+	if sim.hp < r.hp or (r.helmet and not sim.helmet) or (sim.saves_left < r.saves_left):
 		return -30000 - r.pot * 100
 	var v: int = (sim.score - r.score) * 60 + (sim.pot - r.pot) * greed
 	var room: int = (sim.feet - sim.ceil_y) / SUB

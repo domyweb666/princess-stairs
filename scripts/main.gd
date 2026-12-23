@@ -17,6 +17,8 @@ const AdMobAds := preload("res://scripts/ads_admob.gd")
 const ResultPage := preload("res://scripts/ui/result_page.gd")
 const TitlePage := preload("res://scripts/ui/title_page.gd")
 const BadgePage := preload("res://scripts/ui/badge_page.gd")
+const OutfitPage := preload("res://scripts/ui/outfit_page.gd")
+const Outfits := preload("res://scripts/outfits.gd")
 const PowerArt := preload("res://scripts/ui/power_art.gd")
 const K := Levels.Kind
 const SUB := 16.0
@@ -148,6 +150,8 @@ var gem_run_t := 0.0
 var glow_heard := false                # 踩怪連擊：這一串的發光聲播過了
 var rest_heard := false                # 踩怪連擊：這個休息層的天花板停住聲播過了
 var smash_t := 0.0                    # 踩怪連擊：頭上「踩碎！」還要留多久
+var smash_text := ""                  # 「踩碎！」，剛好把火用完就換成「踩碎！火熄了」
+var chain_seen := 0                   # 上一拍這一串有幾隻：看踩碎尖刺有沒有算進去
 var loot: Array = []                   # 領獎噴出來的寶石：{"p", "v", "t"}
 var rings: Array = []                  # 往外擴的圈：{"x", "y"（世界座標）, "r", "t"}
 var power_tex := []                    # 能力 -> [亮的圖, 暗的圖]
@@ -164,6 +168,7 @@ var ach: Ach                     # 這一局的成就計數
 var result := {}                 # 這一局的結算
 var result_page: ResultPage
 var badge_page: BadgePage
+var outfit_page: OutfitPage
 var title_page: TitlePage
 var ads: Ads
 var ads_on := true               # 測試可以關掉
@@ -290,7 +295,7 @@ func _on_resize() -> void:
 		lbl_floor.position = Vector2(W - TILE - 12 - 280, ceiling_y + TILE + 6)
 		lbl_banner.position = Vector2(0, H * 0.22)
 		title_page.stand_y = ceiling_y + Levels.FIRST_Y / SUB
-		for page in [title_page, result_page, badge_page]:
+		for page in [title_page, result_page, badge_page, outfit_page]:
 			page.layout(H, hud_top)
 		ad_cover.size = Vector2(W, H)
 		if fake_ads:
@@ -308,6 +313,19 @@ func _place_pickup() -> void:
 ## 角色動畫：assets/player/ 每格一張同樣大小的圖，腳底貼齊底邊（tools/art/draw_hero.py 產生）
 ## 穿戴道具時換整套圖：_h 頭盔、_b 鐵靴、_hb 兩個都有；死亡動畫只有普通版
 func _build_sprite() -> void:
+	sprite = AnimatedSprite2D.new()
+	sprite.scale = Vector2(SPRITE_SCALE, SPRITE_SCALE)
+	sprite.z_index = 5
+	add_child(sprite)
+	_dress_sprite()
+	sprite.play("idle")
+
+## 換衣服：遊戲裡和結算頁的公主一起換
+func _dress() -> void:
+	_dress_sprite()
+	result_page.dress(store.worn)
+
+func _dress_sprite() -> void:
 	var meta: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(PLAYER_DIR + "meta.json"))
 	var frames := SpriteFrames.new()
 	frames.remove_animation("default")
@@ -319,14 +337,12 @@ func _build_sprite() -> void:
 			frames.set_animation_speed(full, spec[anim][0])
 			frames.set_animation_loop(full, spec[anim][1])
 			for i in int(meta.frames[anim]):
-				frames.add_frame(full, load(PLAYER_DIR + "%s_%d%s.png" % [anim, i, wear]))
-	sprite = AnimatedSprite2D.new()
+				frames.add_frame(full, Outfits.tex(store.worn, "%s_%d" % [anim, i], wear))
+	var now := sprite.animation
 	sprite.sprite_frames = frames
-	sprite.scale = Vector2(SPRITE_SCALE, SPRITE_SCALE)
-	sprite.offset = Vector2(0, -float(meta.h) / 2.0)   # 讓 position 剛好是腳底中心
-	sprite.z_index = 5
-	add_child(sprite)
-	sprite.play("idle")
+	sprite.offset = Vector2(0, -frames.get_frame_texture("idle", 0).get_height() / 2.0)   # 讓 position 剛好是腳底中心；每套圖不一樣高
+	if frames.has_animation(now):
+		sprite.play(now)
 
 func _build_hud() -> void:
 	# 點陣中文字：俐方體11號（Cubic 11，免費可商用，授權 assets/fonts/Cubic_11_OFL.txt）。
@@ -347,11 +363,14 @@ func _build_hud() -> void:
 	title_page = TitlePage.new()
 	result_page = ResultPage.new()
 	badge_page = BadgePage.new()
-	for page in [title_page, result_page, badge_page]:
+	outfit_page = OutfitPage.new()
+	for page in [title_page, result_page, badge_page, outfit_page]:
 		page.setup(font)
 		layer.add_child(page)
 	title_page.setup_art()
 	result_page.setup_art(atlas_tex[0])
+	outfit_page.setup_art(atlas_tex[0])
+	result_page.dress(store.worn)
 	result_page.cue.connect(audio.play)
 	ad_cover = ColorRect.new()
 	ad_cover.color = C_BG
@@ -396,6 +415,8 @@ func _reset_world() -> void:
 	table = tables[store.mode]
 	var levels := Levels.new(run_seed, table)
 	rules = Rules.new(levels, start_floor - 1)
+	if rules.stomp and Outfits.start_power(store.worn, run_seed) != Outfits.NO_POWER:
+		rules.start_with(Outfits.start_power(store.worn, run_seed))
 	if rules.stomp and not debug_powers.is_empty():
 		for i in mini(debug_powers.size(), rules.powers.size()):
 			rules.powers[i] = clampi(int(debug_powers[i]), 0, Rules.POWER_MAX)
@@ -414,6 +435,7 @@ func _reset_world() -> void:
 	loot.clear()
 	rings.clear()
 	smash_t = 0.0
+	chain_seen = 0
 	gem_run_t = 0.0
 	glow_heard = false
 	rest_heard = rules.resting()
@@ -472,6 +494,10 @@ func _start_game() -> void:
 	state = State.PLAYING
 	hints = {} if rules.dive and store.top() == 0 else {"start": true, "glow": true, "bank": true}
 	_hint("start", "跳下去踩怪物！" if rules.stomp else "跟著寶石跳下去！")
+	var gift := Outfits.start_power(store.worn, run_seed)
+	if rules.stomp and gift != Outfits.NO_POWER:
+		lbl_pickup.text = "開局帶「%s」！" % PowerArt.title(gift)
+		pickup_t = 2.0
 
 func _die() -> void:
 	state = State.DEAD
@@ -513,6 +539,9 @@ func _finish_dive() -> void:
 			result.got = ach.finish_stomp(rules, store)
 		else:
 			store.dive_best = maxi(old, rules.score)
+		store.earn(rules.gems)
+		result.earned = rules.gems     # 目標卡用：這局拿了幾顆、拿完有幾顆
+		result.wallet = store.gems
 		store.totals.games += 1        # 廣告看總局數
 		store.ad_rounds += 1
 		store.save()
@@ -560,7 +589,7 @@ func _show_result(allow_banner: bool) -> void:
 
 ## 橫幅只在結算頁，打開成就頁時先收起來
 func _update_banner() -> void:
-	if result_page.visible and result_page.ad_h > 0.0 and not badge_page.visible:
+	if result_page.visible and result_page.ad_h > 0.0 and not _page_open():
 		ads.show_banner(result_page.banner_top())
 	else:
 		ads.hide_banner()
@@ -597,9 +626,9 @@ func _input(event: InputEvent) -> void:
 		touches[event.index] = event.position.x
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode in [KEY_SPACE, KEY_ENTER]:
-			if state == State.DEAD and result_page.visible and not badge_page.visible:
+			if state == State.DEAD and result_page.visible and not _page_open():
 				_start_game()
-			elif state == State.TITLE and not badge_page.visible:
+			elif state == State.TITLE and not _page_open():
 				_start_game()
 		elif event.keycode == KEY_H and OS.is_debug_build():
 			show_hitbox = not show_hitbox
@@ -632,6 +661,23 @@ func _on_tap(at: Vector2) -> void:
 				audio.play("land")
 				store.save()          # 翻到的那一頁也算看過了
 		return
+	if outfit_page.visible:
+		match outfit_page.tap(at):
+			"back":
+				audio.play("land")
+				outfit_page.close()
+				_update_banner()
+			"cell":
+				audio.play("land")
+			"worn":
+				audio.play("power")
+				_dress()
+				store.save()
+			"bought":
+				audio.play("power_max")
+				_dress()
+				store.save()
+		return
 	if state == State.TITLE:
 		match title_page.button_at(at):
 			"music":
@@ -643,6 +689,8 @@ func _on_tap(at: Vector2) -> void:
 				_save()
 			"badges":
 				_open_badges()
+			"outfits":
+				_open_outfits()
 			"mode":
 				store.turn_mode(-1 if at.x < title_page.buttons.mode.get_center().x else 1)
 				audio.play("land")
@@ -655,8 +703,19 @@ func _on_tap(at: Vector2) -> void:
 		match result_page.tap(at):
 			"retry":
 				_start_game()
-			"badges":
+			"badges", "goal_badges":
 				_open_badges()
+			"outfits", "goal":
+				_open_outfits()
+
+## 蓋在標題或結算頁上面的整頁：成就、衣櫃
+func _page_open() -> bool:
+	return badge_page.visible or outfit_page.visible
+
+func _open_outfits() -> void:
+	audio.play("land")
+	outfit_page.show_store(store)
+	_update_banner()
 
 func _open_badges() -> void:
 	audio.play("land")
@@ -759,7 +818,7 @@ func _handle_events() -> void:
 				if rules.stomp:
 					audio.play("crack")
 					audio.play("kick", 1.2)
-					if rules.chain >= Rules.STRING_GLOW:     # 「踩碎尖刺」能力踩的不算隻數，沒有音階
+					if rules.chain > chain_seen:     # 「踩碎尖刺」能力踩的不算隻數，沒有音階
 						audio.note(rules.chain)
 				else:
 					audio.play("break")
@@ -767,9 +826,15 @@ func _handle_events() -> void:
 				shake = 15.0
 				if rules.stomp:
 					smash_t = 0.5      # 跟著頭走，不會跟隻數疊在一起
+					smash_text = "踩碎！"
 				else:
 					_pop("撞碎！×%d" % rules.mult())
 				_spike_debris(p)
+			"glow_out":                # 發光的次數用完：隻數和分數還在，只是尖刺又會刺人
+				smash_t = 0.9
+				smash_text = "踩碎！火熄了"
+				_burst(_player_screen() - Vector2(0, BODY_H / 2), C_DUST, 14, 200.0, -200.0, PX * 2)
+				_hint("glow_out", "火熄了！再碰尖刺會受傷")
 			"power":                   # [事件, 平台, 能力, 新等級]
 				_power_fx(p, e[2], e[3], "life" in names)
 			"boom":
@@ -786,7 +851,7 @@ func _handle_events() -> void:
 				audio.play("save")
 				shake = 12.0
 				rings.append({"x": rules.x, "y": rules.feet - Rules.BODY_H / 2, "r": 120.0, "t": 0.0})
-				lbl_pickup.text = "擋下來了！" + ("還能擋 %d 次" % p if p > 0 else "")
+				lbl_pickup.text = "護盾擋下來了！" + ("還有 %d 次" % p if p > 0 else "")
 				pickup_t = 1.2
 			"rescue":
 				_burst(_player_screen() - Vector2(0, BODY_H / 2), C_ITEM, 14, 260.0, 0.0, PX * 2)
@@ -815,10 +880,11 @@ func _handle_events() -> void:
 				pickup_t = 1.0
 				_burst(_player_screen() - Vector2(0, BODY_H), C_DUST, 12, 260.0, 900.0, PX * 2)
 	if rules.stomp:
-		var lit: bool = rules.chain >= Rules.STRING_GLOW
+		var lit: bool = rules.chain >= Rules.STRING_GLOW      # 看隻數，不看火還在不在：一串只播一次
 		if lit and not glow_heard:
 			audio.play("glow")
 		glow_heard = lit
+		chain_seen = rules.chain
 		var calm: bool = rules.resting()
 		if calm and not rest_heard:
 			audio.play("rest")
@@ -850,6 +916,9 @@ func _power_fx(p: int, id: int, level: int, life: bool) -> void:
 	_burst(_player_screen() - Vector2(0, BODY_H / 2), C_ITEM, 14, 280.0, 0.0, PX * 2)
 	lbl_pickup.text = PowerArt.got_text(id, level) + ("\n補一條命！" if life else "")
 	pickup_t = 2.4
+	if level == 1 and Array(rules.powers).filter(func(v): return v > 0).size() == Rules.POWER_KINDS:
+		lbl_pickup.text += "\n能力帶滿了，之後只會升級"
+		pickup_t = 3.2
 
 func _hint(key: String, text: String) -> void:
 	if not hints.has(key):
@@ -876,7 +945,7 @@ func _track_ghosts() -> void:
 	if not rules.glowing():
 		ghosts.clear()
 	else:
-		_hint("glow", "發光了！連尖刺都踩得碎" if rules.stomp else "發光了！連尖刺都撞得碎")
+		_hint("glow", "發光了！踩得碎 %d 塊尖刺" % Rules.GLOW_CRUSH if rules.stomp else "發光了！連尖刺都撞得碎")
 	if rules.glowing() and rules.tick % 2 == 0:
 		ghosts.append(Vector2i(rules.x, rules.feet))
 		if ghosts.size() > 4:
@@ -1218,9 +1287,9 @@ func _draw_powers(y: float) -> float:
 			left = rules.crush_left
 		elif id == Rules.Power.SAVE:
 			left = rules.saves_left
-		draw_texture_rect(power_tex[id][0 if left > 0 else 1], Rect2(x, y, 36, 36), false)
-		PowerArt.pips(self, Vector2(x + 18.0, y + 42.0), lv, left)
-		x += 48.0
+		draw_texture_rect(power_tex[id][0 if left > 0 else 1], Rect2(x + 6.0, y, 36, 36), false)
+		PowerArt.pips(self, Vector2(x + 24.0, y + 42.0), lv, left)
+		x += 60.0
 	return x
 
 ## 左上角：身上有效的道具，有時限的下面加一條倒數
@@ -1271,15 +1340,30 @@ func _draw_dive() -> void:
 			var head := _player_screen() + Vector2(0, -BODY_H - 36.0)
 			var col := C_SPRING if rules.glowing() else Color("f4f4f4")
 			_outlined("+%d" % rules.pot, head, col)
-			_outlined("%d 隻" % rules.chain, head + Vector2(0, -42.0), col)
+			_draw_string_count(head + Vector2(0, -42.0), col)
 			if smash_t > 0.0:
-				_outlined("踩碎！", head + Vector2(0, -84.0), col)
+				_outlined(smash_text, head + Vector2(0, -84.0), col)
 	elif rules.chain > 0:
 		var at := _player_screen() + Vector2(0, -BODY_H - 21.0)
 		draw_rect(Rect2(_snap(at.x - 27.0), _snap(at.y), 54, 9), C_BG)
 		draw_rect(Rect2(_snap(at.x - 24.0), _snap(at.y + 3.0), _snap(48.0 * rules.chain_left / Rules.CHAIN_TICKS), PX), C_SPRING)
 		if pops.is_empty():
 			_outlined("×%d" % rules.mult(), at + Vector2(0, -9.0), C_SPRING)
+
+## 頭上的隻數。發光以後右邊多幾格：亮的是還能踩碎幾塊尖刺，全暗就是火熄了
+func _draw_string_count(at: Vector2, col: Color) -> void:
+	var text := "%d 隻" % rules.chain
+	if rules.chain < Rules.STRING_GLOW:
+		_outlined(text, at, col)
+		return
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x
+	var tail := 9.0 + Rules.GLOW_CRUSH * 21.0
+	var mid := clampf(at.x, TILE + (w + tail) / 2, W - TILE - (w + tail) / 2)
+	_outlined(text, Vector2(mid - tail / 2, at.y), col)
+	for i in Rules.GLOW_CRUSH:
+		var box := Rect2(_snap(mid - tail / 2 + w / 2 + 9.0 + i * 21.0), _snap(at.y - 24.0), 15, 18)
+		draw_rect(box.grow(PX), C_BG)
+		draw_rect(box, C_SPRING if i < rules.glow_left else Color("333c57"))
 
 func _outlined(text: String, at: Vector2, col: Color) -> void:
 	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x

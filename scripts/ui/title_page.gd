@@ -1,6 +1,6 @@
 extends "res://scripts/ui/pixel_page.gd"
 ## 標題畫面：招牌直接疊在遊戲背景上，不寫說明。一隻手輪流按左右兩顆方向鍵，公主跟著往那邊走。
-## 點方向鍵、點空白處都是開始遊戲；左上兩個圖示開關聲音，最下面左邊換玩法、右邊進成就頁。
+## 點方向鍵、點空白處都是開始遊戲；左上兩個圖示開關聲音、旁邊是衣櫃和存了幾顆寶石，最下面左邊換玩法、右邊進成就頁。
 
 const MODE_NAME := {"classic": "原本", "dive": "連續墜落", "stomp": "踩怪連擊"}
 const PRESS := 0.9               # 一邊按多久
@@ -16,8 +16,9 @@ var pics := {}
 
 
 func setup_art() -> void:
-	for n in ["logo", "hand", "music", "music_off", "sfx", "sfx_off", "cup"]:
+	for n in ["logo", "hand", "music", "music_off", "sfx", "sfx_off", "cup", "dress"]:
 		pics[n] = load("res://assets/ui/%s.png" % n)
+	pics.gem = load("res://assets/items/gem.png")
 
 
 func show_title(save: RefCounted, text: String) -> void:
@@ -62,6 +63,7 @@ func _draw() -> void:
 	var top := _snap(stand_y - 744.0 + 48.0)      # 天花板尖刺下面
 	_icon("music", "music" if store.music_on else "music_off", Vector2(MARGIN, top))
 	_icon("sfx", "sfx" if store.sfx_on else "sfx_off", Vector2(MARGIN + 78.0, top))
+	_draw_closet(Vector2(MARGIN + 156.0, top))
 	var top_score: int = store.top()
 	if top_score > 0:
 		_shadow_text(str(top_score), W - MARGIN, top - 12.0, C_TEXT, 72, 1)
@@ -112,6 +114,18 @@ func _draw_key(mid: Vector2, dir: int, down: bool) -> void:
 func _icon(key: String, pic: String, at: Vector2) -> void:
 	buttons[key] = Rect2(at - Vector2(18, 18), Vector2(78, 84))
 	_pic(pics[pic], at, PX)
+
+
+## 衣櫃圖示和存著的寶石。換得起下一套時亮紅點
+func _draw_closet(at: Vector2) -> void:
+	_icon("outfits", "dress", at)
+	if store.gems > 0:
+		_pic(pics.gem, at + Vector2(54.0, 3.0), PX)
+		var s := str(store.gems)
+		_shadow_text(s, at.x + 84.0, at.y - 6.0, C_TEXT, 36, -1)
+		buttons["outfits"].size.x = 18.0 + 84.0 + text_w(s) + 12.0
+	if store.can_buy_next():
+		draw_rect(Rect2(_snap(at.x + 33.0), _snap(at.y - 9.0), 15, 15), C_RED)
 
 
 ## 直接疊在磚牆上的字，描一圈底色才看得清楚

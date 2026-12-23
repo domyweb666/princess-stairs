@@ -15,6 +15,7 @@ const C_GOLD := Color("ffcd75")
 const C_MAIN := Color("3b5dc9")       # 主要按鈕
 const C_BAR := C_GOLD                 # 進度條＝經驗值
 const C_RED := Color("b13e53")
+const CONFETTI := [Color("ffcd75"), Color("ef7d57"), Color("41a6f6"), Color("f4f4f4"), Color("73eff7")]
 
 var font: FontFile
 var safe_top := 0.0              # 瀏海下緣
@@ -90,6 +91,29 @@ func _button(key: String, r: Rect2, s: String, main: bool) -> void:
 func _bar(r: Rect2, share: float, col: Color) -> void:
 	draw_rect(r, C_LOW)
 	draw_rect(Rect2(r.position, Vector2(_snap(r.size.x * clampf(share, 0.0, 1.0)), r.size.y)), col)
+
+
+## 紙片，since 是開始灑之後過了幾秒：位置直接由時間算，不用存狀態。框和按鈕都有底色，會蓋住後面的紙片
+func _draw_confetti(since: float) -> void:
+	for i in 60:
+		var speed := 150.0 + (i * 37) % 130
+		var x := fmod(i * 131.0, W) + sin(since * 2.0 + i) * 18.0
+		var y := (since - fmod(i * 0.137, 2.0)) * speed
+		if y < 0.0:
+			continue
+		y = fmod(y, size.y + 30.0) - 15.0
+		var flip := int(since * 6.0 + i) % 2 == 0
+		draw_rect(Rect2(_snap(x), _snap(y), 12 if flip else 6, 6 if flip else 12), CONFETTI[i % CONFETTI.size()])
+
+
+## 公主站的小舞台：一段草地平台，放大 6 倍（跟 72 級字同顆粒）。atlas 是城堡圖集，草地平台在左上角
+func _grass(atlas: Texture2D, floor_y: float) -> void:
+	for i in 3:      # 左端、中間、右端；草葉那排在站立面上方
+		for row in 2:
+			for rep in (2 if i == 1 else 1):
+				var cx: float = [0, 1 + rep, 3][i]
+				draw_texture_rect_region(atlas, Rect2(W / 2 - 96.0 + cx * 48.0, floor_y - 48.0 + row * 48.0, 48, 48),
+					Rect2([0, 1 + rep, 6][i] * 8, row * 8, 8, 8))
 
 
 func _pic(tex: Texture2D, at: Vector2, zoom: float) -> void:

@@ -68,23 +68,30 @@ const GEMS_PER_LIFE: int = 50                 # 每 50 顆補一條命，滿血�
 const STRING_BOUNCE: int = -122               # 踩怪彈高約 58 px，在空中約半秒可以挑下一隻
 const STRING_HIT_W: int = 40 * SUB            # 從上面踩的時候寬容一點
 const STRING_GLOW: int = 3                    # 一串踩到第幾隻開始發光，尖刺也踩得碎
+const GLOW_CRUSH: int = 1                     # 一串發光最多踩碎幾塊尖刺，用完火就熄了：不然串越長越安全，要不要落地沒得猶豫
 const STRING_POINT: int = 2                   # 一串裡的第 n 隻值 n × 這麼多分
 const STRING_TOP: int = 10                    # 第幾隻之後不再加價
 const STRING_FREEZE: int = 3                  # 踩到那一下停格
 
 # 休息層的能力（table.rest_every）：掉到哪塊平台就拿哪個，一局有效，同一個可以拿到 POWER_MAX 級
-# FLOAT 飄更久（多飄的時間天花板等人）、BLAST 踩怪炸碎旁邊的尖刺和史萊姆、
-# WIDE 踩得到的範圍變大（每一腳順便把天花板震退一點）、CRUSH 沒發光也踩得碎幾塊尖刺（領獎才補滿）、
-# GEMS 領獎的寶石變多、SAVE 快被天花板刺到時自動彈開；GIFT 是能力都練滿之後的替代品
+# FLOAT 踩完飄著慢慢掉（天花板等人）、BLAST 踩怪炸碎旁邊的尖刺和史萊姆、
+# WIDE 踩得到的範圍變大（每一腳順便把天花板震退一點）、CRUSH 沒發光也踩得碎幾塊尖刺（領獎補一塊、休息層補滿）、
+# GEMS 領獎時一隻多給幾顆寶石、SAVE 受傷先擋幾次，這一串也留著；GIFT 是能力都練滿之後的替代品
+# 一局最多帶 POWER_KINDS 種：帶滿以後休息層只給手上的升級，每一局才會走出不同的搭配
 enum Power { FLOAT, BLAST, WIDE, CRUSH, GEMS, SAVE, GIFT }
-const POWER_MAX: int = 2
-const FLOAT_G: PackedInt64Array = [GRAVITY, 6, 4]                 # 踩完彈起來到落回原高度之間的重力
-const FLOAT_VY: PackedInt64Array = [STRING_BOUNCE, -111, -90]   # 高度都壓在 64 px 內：再高會穿過上一層，掉回它的尖刺上
-const FLOAT_CEIL: PackedInt64Array = [100, 82, 66]                # 飄的時候天花板的速度（百分之幾），剛好抵掉多飄的那幾拍；再慢就怎麼追都追不死
+const POWER_MAX: int = 4
+const POWER_KINDS: int = 3
+const FLOAT_G: PackedInt64Array = [GRAVITY, 6, 5, 4, 3]           # 踩完彈起來到落回原高度之間的重力
+const FLOAT_VY: PackedInt64Array = [STRING_BOUNCE, -111, -101, -90, -78]   # 高度都壓在 64 px 內：再高會穿過上一層，掉回它的尖刺上
+const FLOAT_FALL: PackedInt64Array = [VY_MAX, 215, 190, 170, 150]         # 在空中最快掉多快
+const FLOAT_CEIL: PackedInt64Array = [100, 82, 74, 66, 57]        # 飄的時候天花板的速度（百分之幾），剛好抵掉多飄的那幾拍；再慢就怎麼追都追不死
 const BLAST_W: int = 110 * SUB                # 爆炸往左右多遠
-const BLAST_LEVELS: int = 2                   # 從怪物那層往下炸到第幾層；一級炸一個、兩級兩個，近的先
-const WIDE_STEP: int = 18 * SUB               # 每級踩得到的範圍左右各多這麼多
-const WIDE_PUSH: int = 20 * SUB               # 大腳每踩一隻，每級把天花板震退多遠
+const BLAST_LEVELS: PackedInt64Array = [0, 2, 2, 3, 4]   # 從怪物那層往下炸到第幾層；幾級就炸幾個，近的先
+const WIDE_STEP: int = 22 * SUB               # 每級踩得到的範圍左右各多這麼多
+const WIDE_PUSH: int = 28 * SUB               # 大腳每踩一隻，每級把天花板震退多遠
+const CRUSH_REFILL: int = 2                   # 踩碎尖刺：一串至少踩幾隻，領獎才補一塊
+const GEMS_MORE: int = 2                      # 寶石加倍：每級讓一隻多給幾顆
+const SAVE_EVERY: int = 3                     # 護盾：每到第幾個休息層補一次（選到護盾那次一定補）
 const GIFT_GEMS: int = 5
 
 var levels: Levels
@@ -124,13 +131,14 @@ var best_fall: int = 0
 var score: int = 0
 var gems: int = 0
 var stomp: bool = false
+var glow_left: int = 0                  # 這一串發光還能踩碎幾塊尖刺
 var pot: int = 0                        # 這一串還沒領的分數
 var best_pot: int = 0
 var big_strings: int = 0                # 領過幾次發光以上的串，量手感用
 var powers: PackedInt64Array = [0, 0, 0, 0, 0, 0]   # 每個能力幾級，順序照 Power
 var picked: Dictionary = {}             # 休息層 -> 拿了左邊數來第幾塊（0 到 2）
-var crush_left: int = 0                 # 沒發光時還能踩碎幾塊尖刺，領獎、到休息層補滿
-var saves_left: int = 0                 # 天花板還能自動彈開幾次，每到一個休息層補一次，最多存到能力的級數
+var crush_left: int = 0                 # 沒發光時還能踩碎幾塊尖刺：領獎補一塊、到休息層補滿
+var saves_left: int = 0                 # 還能擋幾次傷，每到第 SAVE_EVERY 個休息層補一次，最多存到能力的級數
 var soft: bool = false                  # 踩完彈起來、還沒落回原高度
 var smashes: int = 0
 var freeze_left: int = 0
@@ -158,6 +166,13 @@ func _init(shared_levels: Levels, start_level: int = 0) -> void:
 	ceil_y = camera_y
 	deepest = start_level
 	_ensure_generated()
+
+
+## 開局就帶著一個能力（衣服給的），1 級、占一個名額
+func start_with(id: int) -> void:
+	powers[id] = 1
+	crush_left = powers[Power.CRUSH]
+	saves_left = powers[Power.SAVE]
 
 
 func clone() -> RefCounted:
@@ -203,6 +218,7 @@ func clone() -> RefCounted:
 		c.smashed = smashed.duplicate()
 		c.gem_taken = gem_taken.duplicate()
 		c.pot = pot
+		c.glow_left = glow_left
 		c.best_pot = best_pot
 		c.big_strings = big_strings
 		c.powers = powers.duplicate()
@@ -226,7 +242,7 @@ func floor_count() -> int:
 
 ## 狀態指紋：比兩局是不是一模一樣
 func state_hash() -> int:
-	var extra: Array = [pot, best_pot, big_strings, Array(powers), crush_left, saves_left, soft] if stomp else []
+	var extra: Array = [pot, best_pot, big_strings, Array(powers), crush_left, saves_left, soft, glow_left] if stomp else []
 	return hash([tick, camera_y, cam_acc, x, feet, vy, on_plat, hp, invuln, death, levels.plat_left.size(),
 		kills, items_got, helmet, clock_left, boots_left, breather_left, knock_level, ceil_y, score, chain, fall_n, gems] + extra)
 
@@ -407,7 +423,7 @@ func _touch_mobs(old_feet: int) -> void:
 
 func glowing() -> bool:
 	if stomp:
-		return on_plat < 0 and chain >= STRING_GLOW
+		return on_plat < 0 and chain >= STRING_GLOW and glow_left > 0
 	return dive and on_plat < 0 and fall_n >= GLOW_LAYERS
 
 
@@ -429,6 +445,8 @@ func _add_string() -> void:
 	chain += 1
 	best_chain = maxi(best_chain, chain)
 	pot += mini(chain, STRING_TOP) * STRING_POINT
+	if chain == STRING_GLOW:
+		glow_left = GLOW_CRUSH
 	freeze_left = STRING_FREEZE
 
 
@@ -438,13 +456,13 @@ func _bounce_vy() -> int:
 	return FLOAT_VY[powers[Power.FLOAT]]
 
 
-## 踩死第 k 層的怪物：炸碎旁邊的尖刺和史萊姆，不管炸幾個都算這一串多一隻。飄著的怪物留著，不然沒東西可以接著踩
+## 踩死第 k 層的怪物：炸碎旁邊的尖刺和史萊姆，炸到的每個加一點分，不算這一串的隻數（算的話分數會是其他能力的兩倍）。飄著的怪物留著，不然沒東西可以接著踩
 func _blast(k: int) -> void:
 	if powers[Power.BLAST] == 0:
 		return
 	var mx: int = levels.mob_x(k, tick)
 	var near: Array = []                    # [距離, 是不是史萊姆, 平台編號或層數]
-	for j in range(k, mini(k + BLAST_LEVELS, levels.generated_count())):
+	for j in range(k, mini(k + BLAST_LEVELS[powers[Power.BLAST]], levels.generated_count())):
 		var p: int = levels.plat_first[j]
 		var down: int = (j - k) * Levels.GAP_Y
 		if levels.plat_kind[p] == K.SPIKE and not is_broken(p):
@@ -464,8 +482,7 @@ func _blast(k: int) -> void:
 			mob_dead[hit[2]] = tick
 			kills += 1
 			events.append(["blast_mob", hit[2]])
-	if not near.is_empty():
-		_add_string()
+	pot += mini(near.size(), powers[Power.BLAST]) * STRING_POINT
 
 
 ## 天花板現在最多被甩開多遠
@@ -481,8 +498,9 @@ func resting() -> bool:
 ## 休息層 k 由左到右三塊平台上的能力。只看 seed 和手上的能力，所以遠遠就看得到、不會變；拿過之後就別再問
 func offers(k: int) -> PackedInt64Array:
 	var out: PackedInt64Array = []
+	var full: bool = Array(powers).filter(func(v): return v > 0).size() >= POWER_KINDS
 	for id in levels.power_order(k):
-		if powers[id] < POWER_MAX and out.size() < 3:
+		if powers[id] < POWER_MAX and out.size() < 3 and (powers[id] > 0 or not full):
 			out.append(id)
 	while out.size() < 3:
 		out.append(Power.GIFT)
@@ -503,7 +521,8 @@ func _pick(p: int, k: int) -> void:
 	else:
 		powers[id] += 1
 	crush_left = powers[Power.CRUSH]
-	saves_left = mini(saves_left + 1, powers[Power.SAVE])
+	if id == Power.SAVE or (k + 1) / levels.table.rest_every % SAVE_EVERY == 0:
+		saves_left = mini(saves_left + 1, powers[Power.SAVE])
 	events.append(["power", p, id, powers[id] if id != Power.GIFT else 0])
 
 
@@ -514,10 +533,12 @@ func _bank() -> void:
 	best_pot = maxi(best_pot, pot)
 	big_strings += int(chain >= STRING_GLOW)
 	ceil_y = maxi(ceil_y - chain * levels.table.get_bank(deepest) * SUB, feet - _far())
-	for i in chain + chain * powers[Power.GEMS] / 2:      # 一級 1.5 倍、兩級 2 倍
+	for i in chain * (1 + GEMS_MORE * powers[Power.GEMS]):
 		_get_gem()
-	crush_left = powers[Power.CRUSH]          # 落地就補的話，尖刺永遠傷不到人
+	if chain >= CRUSH_REFILL:
+		crush_left = mini(crush_left + 1, powers[Power.CRUSH])   # 沒踩怪、只是落地不補，不然尖刺永遠傷不到人
 	chain = 0
+	glow_left = 0
 	pot = 0
 
 
@@ -541,7 +562,7 @@ func _chase() -> void:
 	var adv: int = cam_acc / ticks_per_level
 	cam_acc -= adv * ticks_per_level
 	if knock_level < 0 and not resting():
-		ceil_y += adv * FLOAT_CEIL[powers[Power.FLOAT]] / 100 if soft else adv
+		ceil_y += adv * FLOAT_CEIL[powers[Power.FLOAT]] / 100 if soft or on_plat < 0 else adv
 	ceil_y = maxi(ceil_y, feet - _far())
 	camera_y += maxi(feet - DIVE_VIEW - camera_y, 0) / DIVE_FOLLOW
 	_ensure_generated()
@@ -659,7 +680,8 @@ func _fall() -> void:
 	if soft:
 		pull = FLOAT_G[powers[Power.FLOAT]]
 		soft = vy + pull < -FLOAT_VY[powers[Power.FLOAT]]
-	vy = mini(vy + pull, mini(VY_MAX + rush, RUSH_MAX))
+	var top: int = FLOAT_FALL[powers[Power.FLOAT]] if stomp else VY_MAX
+	vy = mini(vy + pull, mini(top + rush, RUSH_MAX))
 	var old_feet: int = feet
 	feet += vy
 	if vy <= 0:
@@ -675,8 +697,12 @@ func _fall() -> void:
 				var strong: bool = glowing()       # 沒發光就用掉一次「踩碎尖刺」，不算這一串的隻數
 				if not strong:
 					crush_left -= 1
+				elif stomp:
+					glow_left -= 1
 				_pass_level(k)
 				_smash(p, strong)
+				if strong and stomp and glow_left == 0:
+					events.append(["glow_out", p])
 				return
 			var slam: bool = glowing()
 			if dive and k != on_level:
@@ -729,7 +755,7 @@ func _ceiling() -> void:
 	var saved: bool = saves_left > 0 and invuln == 0
 	if saved:
 		saves_left -= 1
-		events.append(["save", saves_left])
+		events.append(["save", saves_left, Death.CEILING])
 	else:
 		_hurt(Death.CEILING)
 	on_plat = -1
@@ -763,10 +789,16 @@ func _knock_down() -> void:
 func _hurt(source: int) -> void:
 	if invuln > 0:
 		return
+	if saves_left > 0:                    # 擋下來：不扣命，這一串也留著
+		saves_left -= 1
+		invuln = HELMET_INVULN
+		events.append(["save", saves_left, source])
+		return
 	hp_lost += 1
 	if pot > 0:
 		events.append(["lost", pot])
 	pot = 0
+	glow_left = 0
 	chain = 0
 	chain_left = 0
 	fall_n = 0

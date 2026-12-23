@@ -40,7 +40,7 @@ const LIST := [
 	{"id": "s_smash", "mode": "stomp", "name": "尖刺剋星", "desc": "同一局踩碎 30 塊尖刺", "tier": 2, "stat": "s_smash", "goal": 30},
 	{"id": "s_run", "mode": "stomp", "name": "大掃除", "desc": "同一局踩死 50 隻怪物", "tier": 2, "stat": "s_run_kills", "goal": 50},
 	{"id": "s_kills", "mode": "stomp", "name": "怪物搬家", "desc": "總共踩死 1000 隻怪物", "tier": 3, "stat": "s_kills", "goal": 1000},
-	{"id": "s_max", "mode": "stomp", "name": "練到滿", "desc": "同一局拿到兩次一樣的能力", "tier": 1, "stat": "s_max", "goal": 1},
+	{"id": "s_max", "mode": "stomp", "name": "練到滿", "desc": "同一局把一種能力練到 4 級", "tier": 1, "stat": "s_max", "goal": 1},
 	{"id": "s_all", "mode": "stomp", "name": "每種都要", "desc": "六種能力全部拿過", "tier": 2, "stat": "s_kinds", "goal": 6},
 	{"id": "s_lost", "mode": "stomp", "name": "太貪心了", "desc": "串到 3 隻，還沒落地就受傷", "tier": 1, "stat": "s_lost", "goal": 3},
 ]
@@ -154,11 +154,11 @@ static func find(id: String) -> Dictionary:
 
 
 ## 還沒拿到、數得出進度的成就裡，完成比例最高的那個；都拿完了回傳空的
-static func next_goal(store: RefCounted) -> Dictionary:
+static func next_goal(store: RefCounted, mode: String) -> Dictionary:
 	var v := stats(store)
 	var pick := {}
 	var top := -1.0
-	for a in of("classic"):          # 踩怪連擊的結算頁沒位置放，不會來問
+	for a in of(mode):
 		if store.got.has(a.id) or not a.stat in COUNTED:
 			continue
 		var share: float = float(v[a.stat]) / a.goal

@@ -1,19 +1,23 @@
 extends RefCounted
-## 存檔：最高紀錄、聲音開關、累計數字、拿到的成就。讀寫檔案只准在這支。
+## 存檔：最高紀錄、聲音開關、累計數字、拿到的成就、寶石和衣服。讀寫檔案只准在這支。
 ## 先寫暫存檔再換名字，寫到一半當掉時舊存檔還在。內容不合理的欄位回到預設值，不影響其他欄位。
 
+const Outfits := preload("res://scripts/outfits.gd")
 const PATH := "user://save.cfg"
 const NUM_MAX := 1000000000     # 超過這個數字只可能是檔案被改過
 const MODES := ["classic", "dive", "stomp"]      # 原本、連續墜落、踩怪連擊；標題照這個順序換
 
 var best := 0
-var mode := "dive"               # 目前選的玩法，MODES 其中一個
+var mode := "stomp"              # 目前選的玩法，MODES 其中一個；沒選過的人玩踩怪連擊
 var dive_best := 0               # 連續墜落的最高分
 var stomp_best := 0              # 踩怪連擊的最高分
 var music_on := true
 var sfx_on := true
 var totals := {"games": 0, "floors": 0, "kills": 0}
 var stomp := {"floor": 0, "kills": 0, "powers": 0}     # 踩怪連擊自己的累計，算成就用；powers 是拿過哪幾種能力（一種一個位元）
+var gems := 0                    # 存著可以換衣服的寶石
+var owned := {Outfits.FIRST: true}       # 有哪幾套衣服 id -> true
+var worn := Outfits.FIRST        # 現在穿哪套，一定是 owned 裡的
 var ad_rounds := 0               # 離上一次全螢幕廣告玩了幾局
 var got := {}                    # 拿到的成就 id -> true
 var unseen := {}                 # 拿到了、還沒在成就頁看過的
@@ -43,7 +47,7 @@ func load_file(known_ids: Array) -> void:
 	var m: Variant = cf.get_value("game", "mode", "")
 	if m is String and m in MODES:
 		mode = m
-	else:                            # 只有兩種玩法時的存檔記的是「是不是連續墜落」
+	elif cf.has_section_key("game", "dive"):      # 只有兩種玩法時的存檔記的是「是不是連續墜落」
 		mode = "dive" if _flag(cf, "game", "dive") else "classic"
 	dive_best = _num(cf, "game", "dive_best")
 	stomp_best = _num(cf, "game", "stomp_best")
@@ -54,6 +58,13 @@ func load_file(known_ids: Array) -> void:
 	for key in stomp:
 		stomp[key] = _num(cf, "stomp", key)
 	ad_rounds = _num(cf, "ads", "rounds")
+	gems = _num(cf, "wallet", "gems")
+	for o in Outfits.LIST:           # 不認得的衣服直接略過
+		var has: Variant = cf.get_value("wallet", "own_" + o.id, false)
+		if has is bool and has:
+			owned[o.id] = true
+	var on: Variant = cf.get_value("wallet", "worn", Outfits.FIRST)
+	worn = on if on is String and owned.has(on) else Outfits.FIRST
 	for id in known_ids:
 		if cf.get_value("got", id, false) is bool and cf.get_value("got", id, false):
 			got[id] = true
@@ -71,6 +82,33 @@ func top() -> int:
 	return {"classic": best, "dive": dive_best, "stomp": stomp_best}[mode]
 
 
+func earn(n: int) -> void:
+	gems = mini(gems + n, NUM_MAX)
+
+
+## 用寶石換一套並穿上。不夠、已經有、沒這套都回傳 false，什麼都不變
+func buy(id: String) -> bool:
+	if owned.has(id) or not Outfits.has(id) or gems < Outfits.find(id).price:
+		return false
+	gems -= Outfits.find(id).price
+	owned[id] = true
+	worn = id
+	return true
+
+
+func wear(id: String) -> bool:
+	if not owned.has(id):
+		return false
+	worn = id
+	return true
+
+
+## 下一套換得起了嗎
+func can_buy_next() -> bool:
+	var o := Outfits.next(owned)
+	return not o.is_empty() and gems >= o.price
+
+
 func save() -> void:
 	if read_only:
 		return
@@ -86,6 +124,10 @@ func save() -> void:
 	for key in stomp:
 		cf.set_value("stomp", key, stomp[key])
 	cf.set_value("ads", "rounds", ad_rounds)
+	cf.set_value("wallet", "gems", gems)
+	cf.set_value("wallet", "worn", worn)
+	for id in owned:
+		cf.set_value("wallet", "own_" + id, true)
 	for id in got:
 		cf.set_value("got", id, true)
 	for id in unseen:

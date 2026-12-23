@@ -1,9 +1,11 @@
 extends "res://scripts/ui/pixel_page.gd"
 ## 結算頁。平常版：公主坐在地上冒星星，告訴你離紀錄還差幾樓。破紀錄版：金色大字、公主跳起來、灑紙片。
 ## 下半部是這局拿到的成就；沒有的話放「下一個成就」的進度。
-## 連續墜落的局（run.dive）比的是分數，下半部換成這局的精彩數字；踩怪連擊拿到成就時，成就在上、精彩數字縮成一排。
+## 連續墜落、踩怪連擊的局（run.dive）比的是分數，下半部上面是成就卡或兩格精彩數字，下面是目標卡：
+## 再幾顆寶石可以換下一套衣服，踩怪連擊另外有下一個成就。放得下就兩張，放不下就輪流。
 ## 動畫走完大約 2 秒，點畫面任何地方可以直接跳到最後；按鈕 0.4 秒後就能按。
 
+const Outfits := preload("res://scripts/outfits.gd")
 const PowerArt := preload("res://scripts/ui/power_art.gd")
 
 signal cue(sound: String)        # 該播哪個音效（main.gd 接去播）
@@ -19,7 +21,7 @@ const SPOTLIGHT := 1.5            # 一次拿很多個時，每個成就輪流�
 const AD_TOP := 12.0              # 橫幅離安全區上緣多遠
 const AD_GAP := 36.0             # 橫幅離標題多遠
 const BODY := 927.0              # 標題上緣到「再玩一次」上緣最少要多高（兩張成就卡＋18 px 空隙）
-const CONFETTI := [Color("ffcd75"), Color("ef7d57"), Color("41a6f6"), Color("f4f4f4"), Color("73eff7")]
+const GOAL_TURN := 3.0            # 目標卡輪流時一張停幾秒
 
 var run := {}                    # Achievements.finish() 的結果
 var store: RefCounted
@@ -28,16 +30,24 @@ var hero := {}
 var ad_h := 0.0                  # 最上面留給橫幅廣告的高度，0 是沒有
 var ground: Texture2D            # 城堡圖集，草地平台在左上角
 var power_tex := []
+var gem_tex: Texture2D
 var _cards_seen := 0
 var _counted := false
 var _tick_shown := -1
 
 
 func setup_art(atlas: Texture2D) -> void:
-	for n in ["bounce_0", "idle_0", "dying_1", "dying_2"]:
-		hero[n] = load("res://assets/player/%s.png" % n)
+	dress(Outfits.FIRST)
+	gem_tex = load("res://assets/items/gem.png")
 	ground = atlas
 	power_tex = PowerArt.load_tex()
+
+
+## 公主換衣服
+func dress(id: String) -> void:
+	for n in ["bounce_0", "idle_0", "dying_1", "dying_2"]:
+		hero[n] = Outfits.tex(id, n)
+	queue_redraw()
 
 
 func show_run(result: Dictionary, save: RefCounted, death_text: String, banner_h: float = 0.0) -> void:
@@ -118,20 +128,27 @@ func _draw() -> void:
 	if run.is_empty():
 		return
 	if run.record:
-		_draw_confetti()
+		_draw_confetti(t)
 	var y := _head()
 	_draw_heading(y)
 	_draw_stage(y + 141.0)
 	_draw_score(y + 345.0)
 	var foot := _foot()
-	if _dive() and not run.got.is_empty():
-		_draw_stomp_got(y + 654.0)
-	elif _dive():
-		_draw_highlights(y + 654.0)
+	buttons.erase("goal")
+	buttons.erase("goal_badges")
+	if _dive():
+		var goals := _goals()
+		if run.got.is_empty():
+			_draw_highlights(y + 654.0, goals.is_empty())
+		else:
+			_draw_stomp_got(y + 654.0, goals.is_empty())
+		_draw_goals(goals, y + 654.0 + 48.0 + CARD_H + CARD_GAP, foot - 198.0 - 12.0)
 	else:
 		_draw_cards(y + 654.0, foot - 216.0)
 	_button("retry", Rect2(MARGIN, _snap(foot - 198.0), W - MARGIN * 2, 108), "再玩一次", true)
-	_button("badges", Rect2(MARGIN, _snap(foot - 72.0), W - MARGIN * 2, 72), "看成就　%d / %d" % [Ach.got_in(store, _mode()), Ach.of(_mode()).size()], false)
+	var half := (W - MARGIN * 2 - 18.0) / 2.0
+	_button("outfits", Rect2(MARGIN, _snap(foot - 72.0), half, 72), "衣櫃", false)
+	_button("badges", Rect2(MARGIN + half + 18.0, _snap(foot - 72.0), half, 72), "成就 %d/%d" % [Ach.got_in(store, _mode()), Ach.of(_mode()).size()], false)
 
 
 func _mode() -> String:
@@ -160,16 +177,10 @@ func _draw_heading(y: float) -> void:
 	_text(cause, W / 2, y + 90.0, C_DIM)
 
 
-## 公主站的小舞台：一段草地平台，放大 6 倍（跟 72 級字同顆粒）
 func _draw_stage(y: float) -> void:
 	var zoom := PX * 2
 	var floor_y := y + 144.0
-	for i in 3:      # 左端、中間、右端；草葉那排在站立面上方
-		for row in 2:
-			for rep in (2 if i == 1 else 1):
-				var cx: float = [0, 1 + rep, 3][i]
-				draw_texture_rect_region(ground, Rect2(W / 2 - 96.0 + cx * 48.0, floor_y - 48.0 + row * 48.0, 48, 48),
-					Rect2([0, 1 + rep, 6][i] * 8, row * 8, 8, 8))
+	_grass(ground, floor_y)
 	var pic: Texture2D
 	var hop := 0.0
 	if run.record:
@@ -177,7 +188,7 @@ func _draw_stage(y: float) -> void:
 		pic = hero["bounce_0" if hop > 9.0 else "idle_0"]
 	else:
 		pic = hero["dying_2" if t < 0.5 else "dying_1"]
-	_pic(pic, Vector2(W / 2 - 72.0, floor_y - 120.0 - hop), zoom)
+	_pic(pic, Vector2(W / 2 - 72.0, floor_y - pic.get_height() * zoom - hop), zoom)
 
 
 func _draw_score(y: float) -> void:
@@ -210,8 +221,8 @@ func _gap_text() -> String:
 	return "再 %d %s就破紀錄" % [run.old_best - _value() + 1, _unit()]
 
 
-## 連續墜落：最高連續、一次最深、寶石、撞碎，兩排兩格，一格一格跳出來
-func _draw_highlights(y: float) -> void:
+## 這局的精彩數字，一格一格跳出來。all：沒有目標卡要放，就兩排兩格；不然只有上面那排
+func _draw_highlights(y: float, all: bool) -> void:
 	if t < COUNT_TO:
 		return
 	var powers: Array = run.get("powers", [])
@@ -222,11 +233,11 @@ func _draw_highlights(y: float) -> void:
 	var list := [["最高連續", run.chain], ["一次最深", run.fall], ["寶石", run.gems], ["撞碎", run.smashed]]
 	if run.get("stomp", false):
 		list = [["最長一串", run.chain], ["一次最多", run.pot], ["寶石", run.gems], ["踩碎", run.smashed]]
-	_draw_numbers(list, y + 48.0)
+	_draw_numbers(list if all else list.slice(0, 2), y + 48.0)
 
 
-## 踩怪連擊拿到成就：一張卡（好幾個就輪流）＋一排精彩數字
-func _draw_stomp_got(y: float) -> void:
+## 踩怪連擊拿到成就：一張卡（好幾個就輪流）。numbers：沒有目標卡要放，下面補一排精彩數字
+func _draw_stomp_got(y: float, numbers: bool) -> void:
 	var total: int = run.got.size()
 	_text("拿到成就！" if total == 1 else "拿到 %d 個成就！" % total, W / 2, y, C_GOLD)
 	var shown := _cards_now()
@@ -236,8 +247,63 @@ func _draw_stomp_got(y: float) -> void:
 			now = int((t - CARDS_FROM - CARD_EVERY * total) / SPOTLIGHT) % total
 		var a: Dictionary = Ach.find(run.got[now])
 		_draw_card(a, y + 48.0, badge_tex[a.id], a.desc, C_GOLD)
-	_draw_numbers([["最長一串", run.chain], ["一次最多", run.pot]], y + 48.0 + CARD_H + CARD_GAP)
+	if numbers:
+		_draw_numbers([["最長一串", run.chain], ["一次最多", run.pot]], y + 48.0 + CARD_H + CARD_GAP)
 
+
+## 還可以往哪裡努力：["outfit", 衣服]、["badge", 成就]。連續墜落沒有成就
+func _goals() -> Array:
+	var out := []
+	var o := Outfits.next(store.owned)
+	if not o.is_empty():
+		out.append(["outfit", o])
+	if run.get("stomp", false):
+		var a := Ach.next_goal(store, "stomp")
+		if not a.is_empty():
+			out.append(["badge", a])
+	return out
+
+
+func _draw_goals(goals: Array, y: float, bottom: float) -> void:
+	if goals.is_empty() or t < COUNT_TO:
+		return
+	if y + CARD_H * goals.size() + CARD_GAP * (goals.size() - 1) > bottom:
+		goals = [goals[int(maxf(0.0, t - CARDS_FROM - CARD_EVERY) / GOAL_TURN) % goals.size()]]
+	for i in goals.size():
+		var at := y + i * (CARD_H + CARD_GAP)
+		if goals[i][0] == "outfit":
+			_draw_outfit_goal(goals[i][1], at)
+		else:
+			var a: Dictionary = goals[i][1]
+			var now: int = Ach.stats(store)[a.stat]
+			buttons["goal_badges"] = _goal_card(at, badge_tex[a.id + "_off"], a.name, "%d/%d" % [now, a.goal], C_DIM, a.desc, C_DIM, float(now) / a.goal)
+
+
+## 下一套衣服：條從這局之前的寶石數跑到現在。在衣櫃花掉寶石再回來就直接照現在的數字畫
+func _draw_outfit_goal(o: Dictionary, y: float) -> void:
+	var fresh: bool = run.get("wallet", -1) == store.gems
+	var earned: int = run.get("earned", 0) if fresh else 0
+	var share := clampf((t - COUNT_TO) / (CARDS_FROM + CARD_EVERY - COUNT_TO), 0.0, 1.0)
+	var now: float = store.gems - earned * (1.0 - share)
+	var enough: bool = store.gems >= o.price
+	var r := _goal_card(y, Outfits.tex(o.id, "idle_0"), o.name, "+%d" % earned if earned > 0 else "", C_TEXT,
+		"可以換了！" if enough else "再 %d 顆寶石就能換" % (o.price - store.gems), C_GOLD if enough else C_DIM, now / o.price)
+	if earned > 0:
+		var w := text_w("+%d" % earned)
+		_pic(gem_tex, Vector2(r.end.x - 18.0 - w - 6.0 - gem_tex.get_width() * PX, y + 27.0 - gem_tex.get_height() * PX / 2.0), PX)
+	buttons["goal"] = r
+
+
+## 目標卡：圖、名字、右上角的數字、一行說明、底下一條進度
+func _goal_card(y: float, tex: Texture2D, title: String, side: String, side_col: Color, desc: String, desc_col: Color, share: float) -> Rect2:
+	var r := Rect2(MARGIN, y, W - MARGIN * 2, CARD_H)
+	_box(r, C_LOW)
+	_pic(tex, Vector2(MARGIN + 18.0, r.end.y - 12.0 - tex.get_height() * PX), PX)
+	_text(title, MARGIN + 108.0, y + 6.0, C_TEXT, 36, -1)
+	_text(side, r.end.x - 18.0, y + 6.0, side_col, 36, 1)
+	_text(desc, MARGIN + 108.0, y + 45.0, desc_col, 36, -1)
+	_bar(Rect2(MARGIN + 108.0, y + 87.0, r.size.x - 126.0, 6), share, C_BAR)
+	return r
 
 func _draw_numbers(list: Array, y: float) -> void:
 	var cell := Vector2((W - MARGIN * 2 - CARD_GAP * 2) / 2.0, CARD_H)
@@ -299,7 +365,7 @@ func _draw_row(y: float, shown: int) -> void:
 
 
 func _draw_next(y: float) -> void:
-	var a: Dictionary = Ach.next_goal(store)
+	var a: Dictionary = Ach.next_goal(store, "classic")
 	if a.is_empty():
 		var rest := Ach.of("classic").size() - Ach.got_in(store, "classic")
 		_text("成就全部拿完了！" if rest == 0 else "還有 %d 個成就沒拿到" % rest, W / 2, y + 48.0, C_GOLD)
@@ -316,16 +382,3 @@ func _draw_card(a: Dictionary, y: float, tex: Texture2D, desc: String, line: Col
 	_pic(tex, Vector2(MARGIN + 18.0, y + 12.0), PX)
 	_text(a.name, MARGIN + 108.0, y + 9.0, C_GOLD if line == C_GOLD else C_TEXT, 36, -1)
 	_text(desc, MARGIN + 108.0, y + 51.0, C_DIM, 36, -1)
-
-
-## 紙片：位置直接由時間算，不用存狀態。框和按鈕都有底色，會蓋住後面的紙片
-func _draw_confetti() -> void:
-	for i in 60:
-		var speed := 150.0 + (i * 37) % 130
-		var x := fmod(i * 131.0, W) + sin(t * 2.0 + i) * 18.0
-		var y := (t - fmod(i * 0.137, 2.0)) * speed
-		if y < 0.0:
-			continue
-		y = fmod(y, size.y + 30.0) - 15.0
-		var flip := int(t * 6.0 + i) % 2 == 0
-		draw_rect(Rect2(_snap(x), _snap(y), 12 if flip else 6, 6 if flip else 12), CONFETTI[i % CONFETTI.size()])
