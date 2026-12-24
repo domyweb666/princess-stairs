@@ -7,6 +7,7 @@ extends "res://scripts/ui/pixel_page.gd"
 
 const Outfits := preload("res://scripts/outfits.gd")
 const PowerArt := preload("res://scripts/ui/power_art.gd")
+const SizeArt := preload("res://scripts/size/size_art.gd")
 
 signal cue(sound: String)        # 該播哪個音效（main.gd 接去播）
 
@@ -225,6 +226,11 @@ func _gap_text() -> String:
 func _draw_highlights(y: float, all: bool) -> void:
 	if t < COUNT_TO:
 		return
+	if run.get("size", false):
+		_draw_skills(run.skills, y)
+		var numbers := [["壓碎", run.crushes], ["鑽縫", run.squeezes], ["蛋糕", run.cakes], ["最長連砸", run.run]]
+		_draw_numbers(numbers if all else numbers.slice(0, 2), y + 48.0)
+		return
 	var powers: Array = run.get("powers", [])
 	if powers.any(func(v): return v > 0):
 		_draw_powers(powers, y)
@@ -325,6 +331,15 @@ func _draw_powers(powers: Array, y: float) -> void:
 		var cx := _snap(W / 2 + (i - (have.size() - 1) / 2.0) * 60.0)
 		_pic(power_tex[have[i]][0], Vector2(cx - 18.0, y - 6.0), PX)
 		PowerArt.pips(self, Vector2(cx, _snap(y + 33.0)), powers[have[i]], powers[have[i]])
+
+
+## 變大變小：這局拿到的能力。沒有就寫一行字
+func _draw_skills(skills: Array, y: float) -> void:
+	if skills.is_empty():
+		_text("這局的精彩", W / 2, y, C_DIM)
+	var step := minf(48.0, (W - MARGIN * 2) / maxf(skills.size(), 1.0))
+	for i in skills.size():
+		_pic(SizeArt.tex(SizeArt.SKILLS[skills[i]].id), Vector2(W / 2 + (i - (skills.size() - 1) / 2.0) * step - 18.0, y), PX)
 
 
 func _draw_cards(y: float, bottom: float) -> void:
