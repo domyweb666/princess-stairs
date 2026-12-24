@@ -1,6 +1,6 @@
 extends RefCounted
 ## 公主的衣服：清單、價錢、拿圖。穿哪套，踩怪連擊開局就帶那個能力 1 級（占一個名額）；另外兩種玩法只換外觀。寶石存在 save_store.gd。
-## 價錢照模擬收入訂：第一套一兩局，全部 7810 顆。訂價時平均一局新手 77 顆、一般 195；後來護盾、爆炸、踩碎尖刺調弱，一般大約剩 140 到 170。
+## 價錢照模擬收入訂：第一套一兩局，全部 7810 顆。訂價時平均一局新手 77 顆、一般 195；後來護盾、爆炸、踩碎尖刺調弱，一般大約剩 140 到 170；改成一條命（難度表 v6）後一局很短，加上樓層的份大約 10 到 17 顆，照遊玩時間算跟以前差不多，價錢沒動。
 ## 加一套：LIST 加一行，再到 tools/art/draw_hero.py 的 OUTFITS 加同名的配色和帽子，重跑、匯入。
 ## 藍洋裝用 assets/player/ 原本一格一張的圖；其他一套一張大圖 assets/player/outfits/<id>.png，
 ## 欄照 FRAMES、列照 WEARS，每格 CELL × CELL，腳底貼齊格子底邊（比原本的 20 高，帽子才放得下）。
@@ -9,6 +9,7 @@ const Power := preload("res://scripts/rules/stairs_rules.gd").Power
 const NO_POWER := -1
 const ANY_POWER := -2           # 每局隨機一種
 const FIRST := "blue"
+const FLOOR_GEMS := 1           # 只有一條命的玩法（踩怪連擊）：結算時每下一樓另外給幾顆。一局才踩兩三隻，光靠怪物永遠換不到衣服
 const LIST := [
 	{"id": "blue", "name": "藍洋裝", "price": 0, "power": NO_POWER},
 	{"id": "frog", "name": "青蛙裝", "price": 60, "power": Power.WIDE},

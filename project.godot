@@ -5,7 +5,7 @@ config_version=5
 
 config/name="公主下樓梯"
 config/icon="res://assets/ui/app_icon.png"
-boot_splash/bg_color=Color(0.011764706, 0.019607844, 0.047058824, 1)
+boot_splash/bg_color=Color(0, 0, 0, 1)
 boot_splash/image="res://assets/ui/splash.png"
 run/main_scene="res://main.tscn"
 config/version="0.1.0"

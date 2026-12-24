@@ -26,6 +26,7 @@ var fly_permille: PackedInt64Array = []      # 踩怪往下打：這層飄著一
 var rest_every: int = 0                       # 踩怪往下打：每幾樓一個休息層（三塊平台各擺一個能力）；沒寫就是沒有
 var bank_px: PackedInt64Array = []           # 踩怪往下打：領獎時一隻把天花板震退幾 px；能力越拿越多，越深震得越少才追得上；沒寫就是 130
 var far_px: PackedInt64Array = []            # 踩怪往下打：天花板最多被甩開幾 px，越深跟得越緊；沒寫就是 744
+var lives: int = 3                           # 幾條命；踩怪往下打是 1（多米 2026-12-24：要超難，一般新手不該超過第 20 樓）
 var gem_permille: PackedInt64Array = []      # 從這塊安全平台往下排一條寶石路線的機率；沒寫就是 0
 var errors: PackedStringArray = []
 
@@ -60,6 +61,9 @@ func _read(d: Dictionary) -> void:
 	bank_px = _read_curve(d, "bank_px", 0, 300) if d.has("bank_px") else PackedInt64Array([0, 130])
 	far_px = _read_curve(d, "far_px", 380, 744) if d.has("far_px") else PackedInt64Array([0, 744])
 	rest_every = int(d.get("rest_every", 0)) if stomp else 0
+	lives = int(d.get("lives", 3))
+	if lives < 1 or lives > 3:
+		errors.append("lives 只能是 1 到 3：%d" % lives)
 	if rest_every != 0 and (rest_every < 10 or Array(gem_permille).slice(1).any(func(v): return v is int and v > 0)):
 		errors.append("rest_every 至少要 10，而且不能跟寶石路線（gem_permille）一起用")
 	if d.has("item_weight"):

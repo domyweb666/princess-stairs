@@ -533,21 +533,23 @@ func _finish_dive() -> void:
 		"chain": rules.best_chain, "fall": rules.best_fall, "gems": rules.gems, "smashed": rules.smashes}
 	if rules.stomp:
 		result.powers = Array(rules.powers)
+	if rules.full_hp == 1:
+		result.gems += rules.floor_count() * Outfits.FLOOR_GEMS
 	if count:
 		if rules.stomp:
 			store.stomp_best = maxi(old, rules.score)
 			result.got = ach.finish_stomp(rules, store)
 		else:
 			store.dive_best = maxi(old, rules.score)
-		store.earn(rules.gems)
-		result.earned = rules.gems     # 目標卡用：這局拿了幾顆、拿完有幾顆
+		store.earn(result.gems)
+		result.earned = result.gems     # 目標卡用：這局拿了幾顆、拿完有幾顆
 		result.wallet = store.gems
 		store.totals.games += 1        # 廣告看總局數
 		store.ad_rounds += 1
 		store.save()
 
 func _milestone_every() -> int:
-	return 50 if rules.dive else 10
+	return 50 if rules.dive and rules.full_hp > 1 else 10
 
 ## 死掉的動畫演完了：該放全螢幕廣告就先放，放完（或不用放）才開結算頁
 func _after_death(delta: float) -> void:
@@ -808,6 +810,11 @@ func _handle_events() -> void:
 				if not "power" in names:       # 同時拿到能力：字寫在能力說明下面
 					lbl_pickup.text = "%d 顆寶石！補一條命" % Rules.GEMS_PER_LIFE
 					pickup_t = 1.5
+			"gem_bonus":               # 只有一條命的玩法：湊滿換成分數
+				if not "power" in names:
+					audio.play("milestone")
+					lbl_pickup.text = "%d 顆寶石！加 %d 分" % [Rules.GEMS_PER_LIFE, Rules.GEMS_PER_LIFE]
+					pickup_t = 1.5
 			"slam":
 				audio.play("stomp", 0.7)
 				shake = 9.0
@@ -834,7 +841,7 @@ func _handle_events() -> void:
 				smash_t = 0.9
 				smash_text = "踩碎！火熄了"
 				_burst(_player_screen() - Vector2(0, BODY_H / 2), C_DUST, 14, 200.0, -200.0, PX * 2)
-				_hint("glow_out", "火熄了！再碰尖刺會受傷")
+				_hint("glow_out", "火熄了！小心尖刺")
 			"power":                   # [事件, 平台, 能力, 新等級]
 				_power_fx(p, e[2], e[3], "life" in names)
 			"boom":
@@ -863,7 +870,7 @@ func _handle_events() -> void:
 					audio.play("stomp")
 				_stomp_fx(p)
 			"bank":                    # [事件, 領到幾分, 踩了幾隻]
-				audio.play("bank_1" if e[2] < Rules.STRING_GLOW or "power" in names or "life" in names else "bank_2" if e[2] < 6 else "bank_3")
+				audio.play("bank_1" if e[2] < Rules.STRING_GLOW or "power" in names or "life" in names or "gem_bonus" in names else "bank_2" if e[2] < 6 else "bank_3")
 				_bank_fx(p, e[2])
 			"lost":
 				audio.play("lost")
@@ -1293,9 +1300,11 @@ func _draw_powers(y: float) -> float:
 	return x
 
 ## 左上角：身上有效的道具，有時限的下面加一條倒數
-## 左上角：剩幾條命。剛掉的那顆閃幾下才變暗
+## 左上角：剩幾條命。剛掉的那顆閃幾下才變暗。只有一條命的玩法不畫
 func _draw_hearts() -> void:
-	for i in Rules.LIVES:
+	if rules.full_hp == 1:
+		return
+	for i in rules.full_hp:
 		var on: bool = i < rules.hp or (i == rules.hp and heart_t > 0.0 and int(heart_t * 10.0) % 2 == 0)
 		var tex := heart_tex[0 if on else 1]
 		draw_texture_rect(tex, Rect2(Vector2(TILE + 12.0 + i * 36.0, _snap(ceiling_y + TILE + 12)), tex.get_size() * PX), false)
@@ -1371,9 +1380,9 @@ func _outlined(text: String, at: Vector2, col: Color) -> void:
 	draw_string_outline(font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, 12, C_BG)
 	draw_string(font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, col)
 
-## 寶石數的位置：愛心右邊
+## 寶石數的位置：愛心右邊；沒有愛心就靠左
 func _gem_icon() -> Vector2:
-	return Vector2(TILE + 12.0 + Rules.LIVES * 36.0 + 18.0, _snap(ceiling_y + TILE + 12))
+	return Vector2(TILE + 12.0 + (rules.full_hp * 36.0 + 18.0 if rules.full_hp > 1 else 0.0), _snap(ceiling_y + TILE + 12))
 
 func _draw_gem_count() -> void:
 	var at := _gem_icon()

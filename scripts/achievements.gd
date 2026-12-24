@@ -28,19 +28,19 @@ const LIST := [
 	{"id": "early", "name": "出師不利", "desc": "不到第 5 樓就掉一條命", "tier": 1, "stat": "early", "goal": 1},
 	{"id": "near", "name": "就差一點", "desc": "差 3 樓以內沒破紀錄", "tier": 1, "stat": "near", "goal": 1},
 	{"id": "total2000", "name": "腳很痠", "desc": "總共下了 2000 樓", "tier": 2, "stat": "total_floors", "goal": 2000},
+	{"id": "s_floor10", "mode": "stomp", "name": "越踩越深", "desc": "下到第 10 樓", "tier": 1, "stat": "s_floor", "goal": 10},
 	{"id": "s_floor20", "mode": "stomp", "name": "中場休息", "desc": "下到第 20 樓的休息層", "tier": 1, "stat": "s_floor", "goal": 20},
-	{"id": "s_floor100", "mode": "stomp", "name": "越踩越深", "desc": "下到第 100 樓", "tier": 1, "stat": "s_floor", "goal": 100},
-	{"id": "s_floor200", "mode": "stomp", "name": "腳不沾地", "desc": "下到第 200 樓", "tier": 2, "stat": "s_floor", "goal": 200},
-	{"id": "s_floor300", "mode": "stomp", "name": "深不見底", "desc": "下到第 300 樓", "tier": 2, "stat": "s_floor", "goal": 300},
-	{"id": "s_floor500", "mode": "stomp", "name": "地球背面", "desc": "下到第 500 樓", "tier": 3, "stat": "s_floor", "goal": 500},
-	{"id": "s_clean", "mode": "stomp", "name": "毫髮無傷", "desc": "沒掉命，下到第 150 樓", "tier": 3, "stat": "s_clean", "goal": 150},
+	{"id": "s_floor40", "mode": "stomp", "name": "腳不沾地", "desc": "下到第 40 樓", "tier": 2, "stat": "s_floor", "goal": 40},
+	{"id": "s_floor70", "mode": "stomp", "name": "深不見底", "desc": "下到第 70 樓", "tier": 3, "stat": "s_floor", "goal": 70},
+	{"id": "s_floor100", "mode": "stomp", "name": "地球背面", "desc": "下到第 100 樓", "tier": 3, "stat": "s_floor", "goal": 100},
+	{"id": "s_clean", "mode": "stomp", "name": "毫髮無傷", "desc": "護盾頭盔沒破，下到第 30 樓", "tier": 2, "stat": "s_clean", "goal": 30},
 	{"id": "s_chain3", "mode": "stomp", "name": "閃閃發光", "desc": "一串踩到 3 隻", "tier": 1, "stat": "s_chain", "goal": 3},
-	{"id": "s_chain7", "mode": "stomp", "name": "停不了腳", "desc": "一串踩到 7 隻", "tier": 2, "stat": "s_chain", "goal": 7},
-	{"id": "s_chain12", "mode": "stomp", "name": "空中飛人", "desc": "一串踩到 12 隻", "tier": 3, "stat": "s_chain", "goal": 12},
-	{"id": "s_smash", "mode": "stomp", "name": "尖刺剋星", "desc": "同一局踩碎 30 塊尖刺", "tier": 2, "stat": "s_smash", "goal": 30},
-	{"id": "s_run", "mode": "stomp", "name": "大掃除", "desc": "同一局踩死 50 隻怪物", "tier": 2, "stat": "s_run_kills", "goal": 50},
-	{"id": "s_kills", "mode": "stomp", "name": "怪物搬家", "desc": "總共踩死 1000 隻怪物", "tier": 3, "stat": "s_kills", "goal": 1000},
-	{"id": "s_max", "mode": "stomp", "name": "練到滿", "desc": "同一局把一種能力練到 4 級", "tier": 1, "stat": "s_max", "goal": 1},
+	{"id": "s_chain5", "mode": "stomp", "name": "停不了腳", "desc": "一串踩到 5 隻", "tier": 2, "stat": "s_chain", "goal": 5},
+	{"id": "s_chain8", "mode": "stomp", "name": "空中飛人", "desc": "一串踩到 8 隻", "tier": 3, "stat": "s_chain", "goal": 8},
+	{"id": "s_smash", "mode": "stomp", "name": "尖刺剋星", "desc": "同一局踩碎 2 塊尖刺", "tier": 2, "stat": "s_smash", "goal": 2},
+	{"id": "s_run", "mode": "stomp", "name": "大掃除", "desc": "同一局踩死 8 隻怪物", "tier": 2, "stat": "s_run_kills", "goal": 8},
+	{"id": "s_kills", "mode": "stomp", "name": "怪物搬家", "desc": "總共踩死 500 隻怪物", "tier": 3, "stat": "s_kills", "goal": 500},
+	{"id": "s_max", "mode": "stomp", "name": "越練越強", "desc": "同一局把一種能力練到 2 級", "tier": 2, "stat": "s_max", "goal": 2},
 	{"id": "s_all", "mode": "stomp", "name": "每種都要", "desc": "六種能力全部拿過", "tier": 2, "stat": "s_kinds", "goal": 6},
 	{"id": "s_lost", "mode": "stomp", "name": "太貪心了", "desc": "串到 3 隻，還沒落地就受傷", "tier": 1, "stat": "s_lost", "goal": 3},
 ]
@@ -58,9 +58,11 @@ var _lost_chain := 0             # 沒領到就沒了的那串，最長幾隻
 func watch(rules: Rules) -> void:
 	if rules.helmet and rules.boots_left > 0:
 		_geared = true
-	if _hurt_at < 0 and rules.hp_lost > 0 and rules.hp < Rules.LIVES:
+	if _hurt_at < 0 and rules.hp_lost > 0 and rules.hp < rules.full_hp:
 		_hurt_at = rules.floor_count()
 	if rules.stomp:
+		if _hurt_at < 0 and rules.events.any(func(e): return e[0] in ["save", "helmet"]):     # 只有一條命：護盾、頭盔擋掉也算受過傷
+			_hurt_at = rules.floor_count()
 		if rules.events.any(func(e): return e[0] == "lost"):
 			_lost_chain = maxi(_lost_chain, _chain)
 		_chain = rules.chain
@@ -106,7 +108,7 @@ func finish_stomp(rules: Rules, store: RefCounted) -> Array:
 	v.s_chain = rules.best_chain
 	v.s_smash = rules.smashes
 	v.s_run_kills = rules.kills
-	v.s_max = int(top >= Rules.POWER_MAX)
+	v.s_max = top
 	v.s_lost = _lost_chain
 	return _award(store, v, "stomp")
 

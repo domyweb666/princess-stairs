@@ -23,7 +23,7 @@ const SPRING_VY: int = Levels.SPRING_VY
 const FOOT_HALF: int = Levels.FOOT_HALF # 腳有碰到平台就算踩到，綠的、尖刺同一套（畫面上裙襬半寬約 15 px）
 const SUPPORT_MARGIN: int = FOOT_HALF   # 角色中心超出平台邊緣多少還站得住
 const SLAB_H: int = Levels.SLAB_H       # 平台石座多厚，掉落時身體側面會被擋住、不會穿進去
-const LIVES: int = 3                    # 三條命，不會補（多米 2026-12-20：要有容錯；以前是一碰就死）
+const LIVES: int = 3                    # 三條命，不會補（多米 2026-12-20：要有容錯；以前是一碰就死）。難度表可以改少（lives）：踩怪往下打只有一條
 const INVULN_TICKS: int = 90            # 掉一條命後無敵 1.5 秒，夠走下尖刺
 const BREATHER_TICKS: int = 90          # 掉一條命後捲動慢下來 1.5 秒，給人看清楚位置
 const BREATHER_PERMILLE: int = 250      # 這段時間的捲動速度（千分之幾）
@@ -61,7 +61,7 @@ const FREEZE_TICKS: int = 4                   # 撞碎那一下停格
 const CHAIN_TICKS: int = 75                   # 站在平台上多久沒再跳，連續就斷
 const CHAIN_MAX: int = 9                      # 加倍最多 1 + 9 = 10 倍
 const KILL_SCORE: int = 5
-const GEMS_PER_LIFE: int = 50                 # 每 50 顆補一條命，滿血就換成分數
+const GEMS_PER_LIFE: int = 50                 # 每 50 顆補一條命，滿血（或只有一條命的玩法）就換成分數
 
 # 踩怪往下打玩法（table.stomp，建立在連續墜落上面）：在空中一直踩怪、不落地，這一串越來越值錢；
 # 踩到平台才領獎，領獎前受傷就全沒了
@@ -104,6 +104,7 @@ var vy: int = 0
 var on_plat: int = -1
 var on_level: int = 0
 var hp: int = LIVES                     # 剩幾條命
+var full_hp: int = LIVES                # 這個玩法總共幾條命
 var invuln: int = 0
 var knock_level: int = -1               # 正在被天花板彈下去，要落在第幾層（-1 = 沒有）
 var knock_x: int = 0
@@ -163,6 +164,8 @@ func _init(shared_levels: Levels, start_level: int = 0) -> void:
 	feet = levels.level_y(start_level)
 	dive = levels.table.dive
 	stomp = levels.table.stomp
+	full_hp = levels.table.lives
+	hp = full_hp
 	ceil_y = camera_y
 	deepest = start_level
 	_ensure_generated()
@@ -187,6 +190,7 @@ func clone() -> RefCounted:
 	c.on_plat = on_plat
 	c.on_level = on_level
 	c.hp = hp
+	c.full_hp = full_hp
 	c.invuln = invuln
 	c.knock_level = knock_level
 	c.knock_x = knock_x
@@ -545,11 +549,13 @@ func _bank() -> void:
 func _get_gem() -> void:
 	gems += 1
 	if gems % GEMS_PER_LIFE == 0:
-		if hp < LIVES:
+		if hp < full_hp:
 			hp += 1
 			events.append(["life", 0])
 		else:
 			score += GEMS_PER_LIFE
+			if full_hp == 1:
+				events.append(["gem_bonus", 0])
 
 
 ## 連續墜落：畫面跟著人，天花板照難度表的速度往下追，但不會被甩開太遠

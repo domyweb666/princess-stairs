@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://d3os707demy54"
-path="res://.godot/imported/s_floor200.png-1f1419bf1aad139ff7ec364a7ef93cec.ctex"
+uid="uid://di8vxp6858056"
+path="res://.godot/imported/s_floor10.png-2f7b386aeefc068bcc7e9dd9c345730b.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/ui/badges/s_floor200.png"
-dest_files=["res://.godot/imported/s_floor200.png-1f1419bf1aad139ff7ec364a7ef93cec.ctex"]
+source_file="res://assets/ui/badges/s_floor10.png"
+dest_files=["res://.godot/imported/s_floor10.png-2f7b386aeefc068bcc7e9dd9c345730b.ctex"]
 
 [params]
 

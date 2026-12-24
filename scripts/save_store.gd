@@ -5,12 +5,14 @@ extends RefCounted
 const Outfits := preload("res://scripts/outfits.gd")
 const PATH := "user://save.cfg"
 const NUM_MAX := 1000000000     # 超過這個數字只可能是檔案被改過
+const STOMP_RULES := 2          # 踩怪連擊規則第幾版：改到舊紀錄不能比的時候加一（2 = 一條命，多米 2026-12-24）
 const MODES := ["classic", "dive", "stomp"]      # 原本、連續墜落、踩怪連擊；標題照這個順序換
 
 var best := 0
 var mode := "stomp"              # 目前選的玩法，MODES 其中一個；沒選過的人玩踩怪連擊
 var dive_best := 0               # 連續墜落的最高分
 var stomp_best := 0              # 踩怪連擊的最高分
+var stomp_old := {}              # 踩怪連擊改成一條命之前的紀錄：不能跟現在的比，收在這裡不刪，畫面不用
 var music_on := true
 var sfx_on := true
 var totals := {"games": 0, "floors": 0, "kills": 0}
@@ -50,13 +52,16 @@ func load_file(known_ids: Array) -> void:
 	elif cf.has_section_key("game", "dive"):      # 只有兩種玩法時的存檔記的是「是不是連續墜落」
 		mode = "dive" if _flag(cf, "game", "dive") else "classic"
 	dive_best = _num(cf, "game", "dive_best")
-	stomp_best = _num(cf, "game", "stomp_best")
+	var fresh: bool = _stash_old_stomp(cf)
+	if not fresh:
+		stomp_best = _num(cf, "game", "stomp_best")
 	music_on = _flag(cf, "sound", "music")
 	sfx_on = _flag(cf, "sound", "sfx")
 	for key in totals:
 		totals[key] = _num(cf, "totals", key)
-	for key in stomp:
-		stomp[key] = _num(cf, "stomp", key)
+	if not fresh:
+		for key in stomp:
+			stomp[key] = _num(cf, "stomp", key)
 	ad_rounds = _num(cf, "ads", "rounds")
 	gems = _num(cf, "wallet", "gems")
 	for o in Outfits.LIST:           # 不認得的衣服直接略過
@@ -66,10 +71,31 @@ func load_file(known_ids: Array) -> void:
 	var on: Variant = cf.get_value("wallet", "worn", Outfits.FIRST)
 	worn = on if on is String and owned.has(on) else Outfits.FIRST
 	for id in known_ids:
+		if fresh and id.begins_with("s_"):
+			continue
 		if cf.get_value("got", id, false) is bool and cf.get_value("got", id, false):
 			got[id] = true
 			if cf.get_value("unseen", id, false) is bool and cf.get_value("unseen", id, false):
 				unseen[id] = true
+
+
+## 存檔是舊規則的：最高分、累計、成就搬到 stomp_old，回傳 true（踩怪連擊從 0 開始）。寶石和衣服不動
+func _stash_old_stomp(cf: ConfigFile) -> bool:
+	if cf.has_section("stomp_old"):
+		for key in cf.get_section_keys("stomp_old"):
+			stomp_old[key] = cf.get_value("stomp_old", key)
+	var rules: Variant = cf.get_value("game", "stomp_rules", 1)
+	if rules is int and rules >= STOMP_RULES:
+		return false
+	if stomp_old.is_empty():
+		if cf.has_section_key("game", "stomp_best"):
+			stomp_old["best"] = cf.get_value("game", "stomp_best")
+		for section in ["stomp", "got"]:
+			if cf.has_section(section):
+				for key in cf.get_section_keys(section):
+					if section == "stomp" or key.begins_with("s_"):
+						stomp_old[key] = cf.get_value(section, key)
+	return true
 
 
 ## 換到下一種（d = 1）或上一種（d = -1）玩法
@@ -117,6 +143,9 @@ func save() -> void:
 	cf.set_value("game", "mode", mode)
 	cf.set_value("game", "dive_best", dive_best)
 	cf.set_value("game", "stomp_best", stomp_best)
+	cf.set_value("game", "stomp_rules", STOMP_RULES)
+	for key in stomp_old:
+		cf.set_value("stomp_old", key, stomp_old[key])
 	cf.set_value("sound", "music", music_on)
 	cf.set_value("sound", "sfx", sfx_on)
 	for key in totals:

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://vbpxwu6ixmga"
-path="res://.godot/imported/s_chain7.png-f9180e94ea4f72bb399f363e95e53265.ctex"
+uid="uid://dxi0cykwnukyo"
+path="res://.godot/imported/s_floor70_off.png-9b24a6ef72a7342f3a43cf1860ce6d6d.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/ui/badges/s_chain7.png"
-dest_files=["res://.godot/imported/s_chain7.png-f9180e94ea4f72bb399f363e95e53265.ctex"]
+source_file="res://assets/ui/badges/s_floor70_off.png"
+dest_files=["res://.godot/imported/s_floor70_off.png-9b24a6ef72a7342f3a43cf1860ce6d6d.ctex"]
 
 [params]
 
