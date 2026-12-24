@@ -20,6 +20,12 @@ const BadgePage := preload("res://scripts/ui/badge_page.gd")
 const OutfitPage := preload("res://scripts/ui/outfit_page.gd")
 const Outfits := preload("res://scripts/outfits.gd")
 const PowerArt := preload("res://scripts/ui/power_art.gd")
+# 變大變小玩法：規則、樓層、畫面都在 scripts/size/，這支只在 size_view 不是 null 的時候叫它們
+const SizeRules := preload("res://scripts/size/size_rules.gd")
+const SizeLevels := preload("res://scripts/size/size_levels.gd")
+const SizeTable := preload("res://scripts/size/size_table.gd")
+const SizeView := preload("res://scripts/size/size_view.gd")
+const SizeBot := preload("res://scripts/lab/size_bot.gd")
 const K := Levels.Kind
 const SUB := 16.0
 
@@ -156,6 +162,8 @@ var loot: Array = []                   # 領獎噴出來的寶石：{"p", "v", "
 var rings: Array = []                  # 往外擴的圈：{"x", "y"（世界座標）, "r", "t"}
 var power_tex := []                    # 能力 -> [亮的圖, 暗的圖]
 var debug_powers: PackedStringArray = []   # --powers=2,1,0,3,0,1（順序照 Power），debug build 才有效
+var auto_style := "普通"         # --style=不變：變大變小的模擬玩家從來不換大小
+var debug_skills: PackedStringArray = []   # --skills=6,7（照 size_rules.gd 的 Skill），變大變小開局就帶，debug build 才有效
 var auto_idle := false                 # --idle：自動試玩時完全不按，拍天花板用
 var pops: Array = []                   # 飄起來的加分字：{"text", "p", "t", "col"}
 var lbl_banner: Label
@@ -177,6 +185,7 @@ var ad_cover: ColorRect          # 等全螢幕廣告時的黑畫面
 var ad_step := AdStep.NONE
 var ad_wait := 0.0               # 黑畫面開了多久
 var ad_free := 0.0               # 手指離開螢幕多久
+var size_view: SizeView          # 只有變大變小玩法有，其他玩法是 null
 var show_hitbox := false         # debug build 按 H 開關：把真正的判定範圍畫出來
 var autotest := false
 var auto_t := 0.0
@@ -199,19 +208,23 @@ func _ready() -> void:
 			auto_tier = a.split("=")[1]
 		elif a.begins_with("--powers=") and OS.is_debug_build():
 			debug_powers = a.split("=")[1].split(",")
+		elif a.begins_with("--style="):
+			auto_style = a.split("=")[1]
+		elif a.begins_with("--skills=") and OS.is_debug_build():
+			debug_skills = a.split("=")[1].split(",")
 		elif a == "--idle":
 			auto_idle = true
 	if autotest or "--ads=off" in args:
 		ads_on = false
 	tables = {"classic": Table.load_file("res://data/stairs.json"), "dive": Table.load_file("res://data/stairs_dive.json"),
-		"stomp": Table.load_file("res://data/stairs_stomp.json")}
+		"stomp": Table.load_file("res://data/stairs_stomp.json"), "size": SizeTable.load_size("res://data/stairs_size.json")}
 	audio = Audio.new()
 	add_child(audio)
 	store = Store.new(save_path)
 	store.read_only = autotest
 	store.load_file(Ach.LIST.map(func(a): return a.id))
 	Ach.backfill(store)
-	for m in Store.MODES:            # --classic、--dive、--stomp
+	for m in Store.MODES:            # --classic、--dive、--stomp、--size
 		if "--" + m in args:
 			store.mode = m
 	table = tables[store.mode]
@@ -413,8 +426,12 @@ func _reset_world() -> void:
 		run_seed = randi() & 0x7fffffff
 	ach = Ach.new()
 	table = tables[store.mode]
-	var levels := Levels.new(run_seed, table)
-	rules = Rules.new(levels, start_floor - 1)
+	if store.mode == "size":
+		rules = SizeRules.new(SizeLevels.new(run_seed, table, store.size_best < SizeRules.LEARNED_SCORE and start_floor == 1), start_floor - 1)
+		for id in debug_skills:
+			rules.learn(int(id))
+	else:
+		rules = Rules.new(Levels.new(run_seed, table), start_floor - 1)
 	if rules.stomp and Outfits.start_power(store.worn, run_seed) != Outfits.NO_POWER:
 		rules.start_with(Outfits.start_power(store.worn, run_seed))
 	if rules.stomp and not debug_powers.is_empty():
@@ -454,11 +471,20 @@ func _reset_world() -> void:
 	sprite.position = pos
 	sprite.modulate = Color.WHITE
 	sprite.play("idle")
-	if autotest:
+	sprite.scale = Vector2(SPRITE_SCALE, SPRITE_SCALE)
+	size_view = SizeView.new(self) if store.mode == "size" else null
+	if size_view:
+		size_view.reset()
+	if autotest and size_view:
+		bot = SizeBot.new(auto_tier, run_seed)
+		bot.style = auto_style
+	elif autotest:
 		bot = StompBot.new(auto_tier, run_seed) if rules.stomp else Bot.new(auto_tier, run_seed)
 		bot.bold = 200
 
 func _theme_for(f: int) -> int:
+	if store.mode == "size":        # 變大變小：每 100 樓換一次場景
+		return (f - 1) / 100 % THEMES.size()
 	var want := 0
 	for i in THEMES.size():
 		if f >= THEMES[i].from:
@@ -478,6 +504,8 @@ func _show_title() -> void:
 		notes.append(store.problem)
 	if start_floor > 1:
 		notes.append("測試：從第 %d 樓開始" % start_floor)
+	if size_view:
+		notes.append("吃蛋糕變大，往下滑變小")
 	title_page.show_title(store, "\n".join(notes))
 
 func _start_game() -> void:
@@ -493,7 +521,11 @@ func _start_game() -> void:
 	title_page.close()
 	state = State.PLAYING
 	hints = {} if rules.dive and store.top() == 0 else {"start": true, "glow": true, "bank": true}
-	_hint("start", "跳下去踩怪物！" if rules.stomp else "跟著寶石跳下去！")
+	if size_view:
+		hints = {}
+		lbl_pickup.text = ""
+	else:
+		_hint("start", "跳下去踩怪物！" if rules.stomp else "跟著寶石跳下去！")
 	var gift := Outfits.start_power(store.worn, run_seed)
 	if rules.stomp and gift != Outfits.NO_POWER:
 		lbl_pickup.text = "開局帶「%s」！" % PowerArt.title(gift)
@@ -502,7 +534,7 @@ func _start_game() -> void:
 func _die() -> void:
 	state = State.DEAD
 	dead_t = 0.0
-	dead_vy = -400.0 if rules.death != Rules.Death.BOTTOM else 0.0
+	dead_vy = -400.0 if rules.death != Rules.Death.BOTTOM and not (size_view and rules.death == Rules.Death.CEILING) else 0.0
 	sprite.play("dying")
 	sprite.modulate = Color.WHITE
 	sprite.visible = true
@@ -514,7 +546,9 @@ func _die() -> void:
 	audio.duck(true)
 	audio.play("fall" if rules.death == Rules.Death.BOTTOM else "hit")
 	_burst(pos - Vector2(0, BODY_H / 2), C_HURT, 12, 240.0, 0.0)
-	if rules.dive:
+	if size_view:
+		_finish_size()
+	elif rules.dive:
 		_finish_dive()
 	elif start_floor == 1:
 		result = ach.finish(rules, store)
@@ -548,7 +582,26 @@ func _finish_dive() -> void:
 		store.ad_rounds += 1
 		store.save()
 
+## 變大變小只記最高分，用跟連續墜落一樣的結算版面。寶石每 5 樓給 1 顆，可以拿去換衣服
+func _finish_size() -> void:
+	var r: SizeRules = rules
+	var old: int = store.size_best
+	var count: bool = start_floor == 1
+	result = {"dive": true, "size": true, "floor": r.floor_count(), "score": r.score, "old_best": old, "record": count and r.score > old,
+		"kills": r.kills, "items": r.cakes, "seconds": r.tick / 60, "death": r.death, "got": [], "gems": r.floor_count() / 5,
+		"crushes": r.crushes, "gates": r.gates, "cakes": r.cakes, "run": r.best_run, "skills": Array(r.skills)}
+	if count:
+		store.size_best = maxi(old, r.score)
+		store.earn(result.gems)
+		result.earned = result.gems
+		result.wallet = store.gems
+		store.totals.games += 1
+		store.ad_rounds += 1
+		store.save()
+
 func _milestone_every() -> int:
+	if size_view:
+		return 50
 	return 50 if rules.dive and rules.full_hp > 1 else 10
 
 ## 死掉的動畫演完了：該放全螢幕廣告就先放，放完（或不用放）才開結算頁
@@ -586,7 +639,7 @@ func _show_result(allow_banner: bool) -> void:
 	var h := ads.banner_height(result) if allow_banner and start_floor == 1 else 0.0
 	if not result_page.fits_banner(h):
 		h = 0.0
-	result_page.show_run(result, store, DEATH_TEXT.get(rules.death, ""), h)
+	result_page.show_run(result, store, size_view.death_text() if size_view else DEATH_TEXT.get(rules.death, ""), h)
 	_update_banner()
 
 ## 橫幅只在結算頁，打開成就頁時先收起來
@@ -621,17 +674,25 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			touches[event.index] = event.position.x
+			if size_view:
+				size_view.touch(event.index, event.position)
 			_on_tap(event.position)
 		else:
 			touches.erase(event.index)
+			if size_view:
+				size_view.release(event.index)
 	elif event is InputEventScreenDrag:
 		touches[event.index] = event.position.x
+		if size_view and state == State.PLAYING:
+			size_view.drag(event.index, event.position)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode in [KEY_SPACE, KEY_ENTER]:
 			if state == State.DEAD and result_page.visible and not _page_open():
 				_start_game()
 			elif state == State.TITLE and not _page_open():
 				_start_game()
+		elif size_view and state == State.PLAYING and event.keycode in [KEY_DOWN, KEY_S]:
+			size_view.shed = true
 		elif event.keycode == KEY_H and OS.is_debug_build():
 			show_hitbox = not show_hitbox
 		elif state == State.TITLE and OS.is_debug_build():
@@ -753,7 +814,12 @@ func _physics_process(_delta: float) -> void:
 			action = Rules.Action.LEFT
 		elif d > 0.0:
 			action = Rules.Action.RIGHT
-	cur_action = action
+	if size_view:
+		cur_action = action & 3
+		if not autotest:
+			action = size_view.action(action)
+	else:
+		cur_action = action
 	var old_cam := rules.camera_y
 	rules.step(action)
 	var dy: float = (rules.camera_y - old_cam) / SUB
@@ -764,7 +830,9 @@ func _physics_process(_delta: float) -> void:
 	audio.slow(rules.clock_left > 0)
 	if rules.dive:
 		_track_ghosts()
-	if not rules.dive or rules.stomp:
+	if size_view:
+		size_view.after_step()
+	elif not rules.dive or rules.stomp:
 		ach.watch(rules)
 	_handle_events()
 	_update_floor()
@@ -778,6 +846,8 @@ func _handle_events() -> void:
 	var lv: Levels = rules.levels
 	var names := rules.events.map(func(e): return e[0])
 	for e in rules.events:
+		if size_view:
+			size_view.handle(e)
 		var p: int = e[1]
 		match e[0]:
 			"land":
@@ -990,7 +1060,7 @@ func _process(delta: float) -> void:
 		_autotest_step(delta)
 	if state == State.DEAD:
 		dead_t += delta
-		if dead_t > DEAD_SCREEN_AFTER and not result_page.visible:
+		if dead_t > (1.8 if size_view else DEAD_SCREEN_AFTER) and not result_page.visible:
 			_after_death(delta)
 		dead_vy = min(dead_vy + 1900.0 * delta, 950.0)
 		if pos.y < H + 200:
@@ -1005,10 +1075,12 @@ func _process(delta: float) -> void:
 		if sprite.animation != want:
 			sprite.play(want)
 	if state == State.PLAYING:
-		lbl_floor.text = "%d 分\n第 %d 樓" % [rules.score, floor_count] if rules.dive else "第 %d 樓" % floor_count
+		lbl_floor.text = "%d 分\n第 %d 樓" % [rules.score, floor_count] if rules.dive or size_view else "第 %d 樓" % floor_count
 	for p in spring_t:
 		spring_t[p] += delta
 	_update_effects(delta)
+	if size_view:
+		size_view.frame(delta)
 	_update_tiles()
 	lbl_floor.visible = not result_page.visible
 	queue_redraw()
@@ -1177,6 +1249,8 @@ func _plat_look(p: int) -> Array:
 	if rules.smashed.has(p):
 		return []
 	match rules.levels.plat_kind[p]:
+		SizeLevels.ICE:        # 冰由 size_view 自己畫
+			return []
 		K.SPIKE:
 			return ["spike", 0]
 		K.LEFT, K.RIGHT:   # 皮帶移動速度 = 規則推人的速度，一格動畫走 1 美術像素
@@ -1413,6 +1487,8 @@ func _draw_hitboxes() -> void:
 
 func _draw() -> void:
 	if state != State.TITLE:
+		if size_view:
+			size_view.draw_world()
 		_draw_mobs_and_items()
 	# 粒子
 	# 粒子：不透明、對齊 3 px 格子、大小是 3 的倍數；壽命到就直接消失（不做半透明）
@@ -1429,6 +1505,8 @@ func _draw() -> void:
 
 	if rules.dive and state == State.PLAYING:
 		_draw_dive()
+	elif size_view and state == State.PLAYING:
+		size_view.draw_hero()
 	# 天花板帶＋往下的尖刺＋安全區（瀏海）底色。連續墜落玩法的天花板會自己壓下來，上面補滿磚
 	var cy := _snap(ceiling_y + (rules.ceil_y - rules.camera_y) / SUB)
 	for r in range(1, maxi(1, ceili((cy - ceiling_y) / TILE) + 1) + 1):
@@ -1442,6 +1520,10 @@ func _draw() -> void:
 			_draw_gem_count()
 		_draw_hearts()
 		_draw_active_items()
+		if size_view:
+			size_view.draw_hud()
+	elif size_view and state == State.DEAD and not result_page.visible:
+		size_view.draw_death()
 	if show_hitbox and state != State.TITLE:
 		_draw_hitboxes()
 
@@ -1464,8 +1546,11 @@ func _autotest_step(delta: float) -> void:
 	if state == State.PLAYING:
 		for e in rules.events:
 			var key: String = e[0] + (str(rules.levels.item_kind[e[1]]) if e[0] == "item" else "")
-			if e[0] in ["power", "blast", "blast_mob", "boom", "save", "stomp", "item", "helmet", "slam", "smash", "life", "bank", "lost"] and not auto_events.has(key):
+			if e[0] in ["power", "blast", "blast_mob", "boom", "save", "stomp", "item", "helmet", "slam", "smash", "life", "bank", "lost",
+					"skill", "crush", "shed", "blast_at", "gate", "swap", "ouch", "guard", "snap", "kid", "wall"] and not auto_events.has(key):
 				auto_events[key] = auto_t + 0.12   # 晚幾格再拍，特效才出來
+		if size_view and rules.on_plat >= 0 and rules.levels.is_rest(rules.on_level + 1) and not auto_events.has("size_pad"):
+			auto_events.size_pad = auto_t + 0.1
 		if rules.stomp and rules.levels.is_rest(rules.deepest + 3) and not auto_events.has("rest"):
 			auto_events.rest = auto_t
 		if rules.stomp and rules.on_plat >= 0 and rules.levels.is_rest(rules.on_level + 1) and not auto_events.has("pad"):

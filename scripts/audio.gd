@@ -52,6 +52,8 @@ var _turn := {}
 
 func _ready() -> void:
 	for key in MUSIC_DB:
+		if not ResourceLoader.exists(DIR + "bgm_%s.ogg" % key):   # 公開的 repo 沒有音檔：照樣能玩，只是沒聲音
+			continue
 		var s: AudioStreamOggVorbis = load(DIR + "bgm_%s.ogg" % key)
 		s.loop = true
 		_bgm[key] = _player(s, MUSIC_DB[key])
@@ -59,6 +61,8 @@ func _ready() -> void:
 		_sfx[key] = []
 		_turn[key] = 0
 		for file in SFX[key][0]:
+			if not ResourceLoader.exists(DIR + "sfx_%s.wav" % file):
+				continue
 			var p := _player(load(DIR + "sfx_%s.wav" % file), SFX[key][1])
 			p.max_polyphony = 3
 			_sfx[key].append(p)
@@ -80,7 +84,7 @@ func _exit_tree() -> void:
 ## 換歌。同一首就不動；換走的那首暫停，下次從原地接著播
 func music(key: String) -> void:
 	if key != _now:
-		if _now != "":
+		if _bgm.has(_now):
 			_bgm[_now].stream_paused = true
 		_now = key
 	_apply_music()
@@ -102,7 +106,7 @@ func hold(on: bool) -> void:
 
 
 func slow(on: bool) -> void:
-	if _now != "":
+	if _bgm.has(_now):
 		_bgm[_now].pitch_scale = CLOCK_PITCH if on else 1.0
 
 
@@ -116,6 +120,8 @@ func play(key: String, pitch: float = 1.0) -> void:
 	if not sfx_on or _held:
 		return
 	var list: Array = _sfx[key]
+	if list.is_empty():
+		return
 	list[_turn[key]].pitch_scale = pitch
 	list[_turn[key]].play()
 	_turn[key] = (_turn[key] + 1) % list.size()
@@ -126,11 +132,13 @@ func note(n: int) -> void:
 	if not sfx_on or _held:
 		return
 	var list: Array = _sfx.note
+	if list.is_empty():
+		return
 	list[clampi(n, 1, list.size()) - 1].play()
 
 
 func _apply_music() -> void:
-	if _now == "":
+	if not _bgm.has(_now):
 		return
 	var p: AudioStreamPlayer = _bgm[_now]
 	p.volume_db = MUSIC_DB[_now] + (DUCK_DB if _ducked else 0.0)

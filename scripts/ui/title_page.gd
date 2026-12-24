@@ -2,7 +2,7 @@ extends "res://scripts/ui/pixel_page.gd"
 ## 標題畫面：招牌直接疊在遊戲背景上，不寫說明。一隻手輪流按左右兩顆方向鍵，公主跟著往那邊走。
 ## 點方向鍵、點空白處都是開始遊戲；左上兩個圖示開關聲音、旁邊是衣櫃和存了幾顆寶石，最下面左邊換玩法、右邊進成就頁。
 
-const MODE_NAME := {"classic": "原本", "dive": "連續墜落", "stomp": "踩怪連擊"}
+const MODE_NAME := {"classic": "原本", "dive": "連續墜落", "stomp": "踩怪連擊", "size": "變大變小"}
 const PRESS := 0.9               # 一邊按多久
 const MOVE := 0.3                # 手移到另一邊多久
 const WALK := 60.0               # 公主離平台中心走多遠

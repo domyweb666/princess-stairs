@@ -6,12 +6,14 @@ const Outfits := preload("res://scripts/outfits.gd")
 const PATH := "user://save.cfg"
 const NUM_MAX := 1000000000     # 超過這個數字只可能是檔案被改過
 const STOMP_RULES := 2          # 踩怪連擊規則第幾版：改到舊紀錄不能比的時候加一（2 = 一條命，多米 2026-12-24）
-const MODES := ["classic", "dive", "stomp"]      # 原本、連續墜落、踩怪連擊；標題照這個順序換
+const SIZE_RULES := 2           # 變大變小規則第幾版，改到舊紀錄不能比就加一
+const MODES := ["classic", "dive", "stomp", "size"]      # 原本、連續墜落、踩怪連擊、變大變小；標題照這個順序換
 
 var best := 0
 var mode := "stomp"              # 目前選的玩法，MODES 其中一個；沒選過的人玩踩怪連擊
 var dive_best := 0               # 連續墜落的最高分
 var stomp_best := 0              # 踩怪連擊的最高分
+var size_best := 0               # 變大變小的最高分
 var stomp_old := {}              # 踩怪連擊改成一條命之前的紀錄：不能跟現在的比，收在這裡不刪，畫面不用
 var music_on := true
 var sfx_on := true
@@ -52,6 +54,8 @@ func load_file(known_ids: Array) -> void:
 	elif cf.has_section_key("game", "dive"):      # 只有兩種玩法時的存檔記的是「是不是連續墜落」
 		mode = "dive" if _flag(cf, "game", "dive") else "classic"
 	dive_best = _num(cf, "game", "dive_best")
+	if cf.get_value("game", "size_rules", 1) == SIZE_RULES:
+		size_best = _num(cf, "game", "size_best")
 	var fresh: bool = _stash_old_stomp(cf)
 	if not fresh:
 		stomp_best = _num(cf, "game", "stomp_best")
@@ -103,9 +107,9 @@ func turn_mode(d: int) -> void:
 	mode = MODES[posmod(MODES.find(mode) + d, MODES.size())]
 
 
-## 目前這種玩法的最高紀錄：原本看樓層，另外兩種看分數
+## 目前這種玩法的最高紀錄：原本看樓層，其他看分數
 func top() -> int:
-	return {"classic": best, "dive": dive_best, "stomp": stomp_best}[mode]
+	return {"classic": best, "dive": dive_best, "stomp": stomp_best, "size": size_best}[mode]
 
 
 func earn(n: int) -> void:
@@ -142,6 +146,8 @@ func save() -> void:
 	cf.set_value("game", "best", best)
 	cf.set_value("game", "mode", mode)
 	cf.set_value("game", "dive_best", dive_best)
+	cf.set_value("game", "size_best", size_best)
+	cf.set_value("game", "size_rules", SIZE_RULES)
 	cf.set_value("game", "stomp_best", stomp_best)
 	cf.set_value("game", "stomp_rules", STOMP_RULES)
 	for key in stomp_old:
