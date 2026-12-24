@@ -228,7 +228,7 @@ func _draw_highlights(y: float, all: bool) -> void:
 		return
 	if run.get("size", false):
 		_draw_skills(run.skills, y)
-		var numbers := [["壓碎", run.crushes], ["鑽縫", run.squeezes], ["蛋糕", run.cakes], ["最長連砸", run.run]]
+		var numbers := [["過關", run.gates], ["壓碎", run.crushes], ["蛋糕", run.cakes], ["最長連砸", run.run]]
 		_draw_numbers(numbers if all else numbers.slice(0, 2), y + 48.0)
 		return
 	var powers: Array = run.get("powers", [])

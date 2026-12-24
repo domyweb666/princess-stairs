@@ -2,8 +2,8 @@ extends "res://scripts/rules/stairs_table.gd"
 ## 變大變小玩法的難度表（data/stairs_size.json）。共用欄位照 stairs_table.gd 讀，這裡只多讀這個玩法自己的幾條曲線。
 ## 每條都是 [樓層, 值] 的點，機率一律是千分之幾。
 
-var seal_permille: PackedInt64Array = []     # 整層封死、只留窄縫的機率：要夠小鑽過去、甩一層、或夠大壓碎
-var wall_permille: PackedInt64Array = []     # 一條窄縫抄近路、大洞在遠處的機率
+var gate_gap: PackedInt64Array = []          # 關卡隔幾層（十分之一層），越深越密
+var both_permille: PackedInt64Array = []     # 關卡是「二選一」的機率
 var spike_permille: PackedInt64Array = []    # 一段地板裡有一格是尖刺的機率
 var spring_permille: PackedInt64Array = []   # 每一格地板是彈簧的機率
 var ice_permille: PackedInt64Array = []      # 每一格地板是冰的機率
@@ -23,8 +23,8 @@ static func load_size(path: String) -> RefCounted:
 func _read(d: Dictionary) -> void:
 	super._read(d)
 	rest_every = int(d.get("rest_every", 20))
-	seal_permille = _read_curve(d, "seal_permille", 0, 600)
-	wall_permille = _read_curve(d, "wall_permille", 0, 600)
+	gate_gap = _read_curve(d, "gate_gap", 20, 100)
+	both_permille = _read_curve(d, "both_permille", 0, 600)
 	spike_permille = _read_curve(d, "size_spike_permille", 0, 900)
 	spring_permille = _read_curve(d, "spring_permille", 0, 400)
 	ice_permille = _read_curve(d, "ice_permille", 0, 400)

@@ -9,8 +9,9 @@ const SUB := 16.0
 const PX := 3.0
 const TILE := 24.0
 const W := 720.0
-const SCALES := [3.0, 2.0, 3.0, 4.0, 5.0]        # 大小 -> 公主放大幾倍（整數倍，像素才不會糊）
+const SCALES := [3.0, 2.0, 3.0, 5.0]        # 大小 -> 公主放大幾倍（整數倍，像素才不會糊）
 const POP_TIME := 0.36                           # 變大變小時新舊大小交替閃
+const DANGER := 230.0                            # 頭離天花板多近開始警告
 const SWIPE := 54.0                              # 往下滑多遠算甩掉一層
 const SWIPE_TIME := 0.25
 const SWIPE_WAIT := 0.2
@@ -37,14 +38,18 @@ var _pop_t := 0.0
 var _old_size := 2
 var _size := 2
 var _trail: Array = []           # 公主走過的位置（世界座標），裙子寶寶跟著走
-var _seen_seal := false
+var _hurt_t := 0.0               # 剛受傷：畫面邊緣紅一下
+var _lost_t := 0.0               # 剛沒了的那顆心閃多久
 
 
 func _init(main: Node2D) -> void:
 	m = main
 	skill_tex = Art.load_skills()
-	for n in ["cake", "skirt", "layer", "layer_off", "buddy_0", "buddy_1", "trait_spring", "trait_spike", "trait_ice", "ice"]:
+	for n in ["cake", "skirt", "layer", "layer_off", "buddy_0", "buddy_1", "trait_spring", "trait_spike", "trait_ice", "ice", "steel", "brick"]:
 		pics[n] = Art.tex(n)
+	pics.hand = load("res://assets/ui/hand.png")
+	pics.heart = load("res://assets/ui/heart.png")
+	pics.heart_off = load("res://assets/ui/heart_off.png")
 
 
 func reset() -> void:
@@ -53,7 +58,8 @@ func reset() -> void:
 	_size = m.rules.size
 	_old_size = _size
 	_trail.clear()
-	_seen_seal = false
+	_hurt_t = 0.0
+	_lost_t = 0.0
 	m.sprite.scale = Vector2.ONE * SCALES[_size]
 
 
@@ -107,22 +113,28 @@ func after_step() -> void:
 		_old_size = _size
 		_size = r.size
 		_pop_t = POP_TIME
-	if not _seen_seal and r.size == 2 and r.levels.sealed.has(r.deepest + 1):
-		_seen_seal = true
-		m._hint("seal", "縫太窄！往下滑，變小鑽過去")
 	if r.plunging() and r.tick % 2 == 0:
 		m._burst(m._player_screen() - Vector2(0, r.body() / SUB), C_ORANGE, 2, 60.0, 0.0, PX * 2)
 
 
 func frame(delta: float) -> void:
 	_pop_t = maxf(0.0, _pop_t - delta)
+	_hurt_t = maxf(0.0, _hurt_t - delta)
+	_lost_t = maxf(0.0, _lost_t - delta)
 	var show_old := _pop_t > 0.0 and int(_pop_t * 16.0) % 2 == 1
 	m.sprite.scale = Vector2.ONE * SCALES[_old_size if show_old else _size]
 
 
 func _say(text: String, sec: float = 1.6) -> void:
 	m.lbl_pickup.text = text
+	m.lbl_pickup.position.y = m._snap(m.H * 0.5 + 60.0 if in_danger() else m.ceiling_y + TILE * 6)
 	m.pickup_t = sec
+
+
+## 頭快碰到天花板了。這時候字改寫在畫面中間，不然會蓋住公主
+func in_danger() -> bool:
+	var r: Rules = m.rules
+	return (r.feet - r.body() - r.ceil_y) / SUB < DANGER and r.knock_level < 0
 
 
 func _pop(text: String, col: Color = C_GOLD) -> void:
@@ -151,9 +163,7 @@ func handle(e: Array) -> void:
 			m._burst(Vector2(m._sx(e[2]), m._sy(e[3])), C_GOLD, 10, 200.0, 0.0, PX * 2)
 		"grow":
 			m.audio.play("power", 1.3 - 0.12 * r.size)
-			_pop("變大！" if r.size < Rules.SIZE_MAX else "最大！")
-			if r.size == Rules.CRUSH_SIZE:
-				m._hint("crush", "夠大了！站著會壓碎地板")
+			_pop("+1 顆心" if r.size < Rules.SIZE_MAX else "最大隻！")
 		"full":
 			_pop("+%d" % e[1])
 		"shield":
@@ -167,14 +177,19 @@ func handle(e: Array) -> void:
 			if e[2] >= 3:
 				m.pops = m.pops.filter(func(w): return not w.text.begins_with("連砸"))
 				_pop("連砸 %d" % e[2])
-		"squeeze":
-			m.audio.play("gem", 1.5)
-			_pop("鑽縫 +%d" % Rules.PT_SQUEEZE, C_ICE)
+		"gate":
+			m.audio.play("milestone")
+			_pop("%s過關 +%d" % ["鑽縫" if e[2] == Levels.Gate.SLIT else "壓碎", Rules.PT_GATE], C_ICE if e[2] == Levels.Gate.SLIT else C_GOLD)
+			if e[2] == Levels.Gate.WALL:
+				m.shake = maxf(m.shake, 14.0)
 		"ouch":
 			m.audio.play("hit")
-			m.shake = 12.0
-			m._burst(_middle(), C_SKIRT, 14, 260.0, 900.0, PX * 2)
-			_say("還剩 %d 層裙子" % r.size if r.size > 1 else "最小了！再被刺到就結束")
+			m.shake = 18.0
+			_hurt_t = 0.35
+			_lost_t = 1.0
+			m._burst(_middle(), C_RED, 16, 320.0, 900.0, PX * 3)
+			_pop("-1", C_RED)
+			_say("變小了！還剩 %d 顆心" % r.size if r.size > 1 else "最小了！再受傷就結束")
 		"guard":
 			m.audio.play("helmet_break" if e[1] == 0 else "save")
 			m.rings.append({"x": r.x, "y": r.feet - r.body() / 2, "r": 110.0, "t": 0.0})
@@ -250,11 +265,18 @@ func draw_world() -> void:
 				continue
 			if lv.plat_kind[p] == Rules.ICE:
 				_draw_ice(m._snap(m._sx(lv.plat_left[p])), y, roundi((lv.plat_right[p] - lv.plat_left[p]) / 384.0))
+			elif lv.plat_kind[p] in [Levels.STEEL, Levels.BRICK]:
+				var tex: Texture2D = pics.steel if lv.plat_kind[p] == Levels.STEEL else pics.brick
+				for c in roundi((lv.plat_right[p] - lv.plat_left[p]) / 384.0):
+					var cell: int = lv.plat_left[p] / 384 + c
+					m.draw_texture_rect_region(tex, Rect2(m._snap(m._sx(cell * 384)), y - PX, TILE, 30), Rect2(cell % 2 * 8, 0, 8, 10))
 			if r.cracks.has(p):
 				_draw_crack(p, y)
-		_draw_slits(k, y)
-		if lv.cake_x[k] >= 0 and not r.cake_taken.has(k):
-			_tex_at(pics.cake, Vector2(m._sx(lv.cake_x[k]), y - (PX if int(m.anim_t * 3.0 + k) % 2 == 0 else 0.0)))
+		if lv.gate[k] != Levels.Gate.NONE:
+			_draw_gate(k, y)
+		for i in lv.cakes_x[k].size():
+			if not r.cake_taken.has(k * Levels.CAKES_MAX + i):
+				_tex_at(pics.cake, Vector2(m._sx(lv.cakes_x[k][i]), y - (PX if int(m.anim_t * 3.0 + k + i) % 2 == 0 else 0.0)))
 		if lv.is_rest(k) and not r.picked.has(k):
 			_draw_offers(k, y)
 	for c in r.loose:
@@ -276,17 +298,40 @@ func _draw_ice(x: float, y: float, cells: int) -> void:
 		m.draw_texture_rect_region(pics.ice, Rect2(x + i * TILE, y - PX, TILE, 33), Rect2(part * 8, 0, 8, 11))
 
 
-## 窄縫下面畫往下的小箭頭：現在鑽得過就亮
-func _draw_slits(k: int, y: float) -> void:
+## 關卡的牌子：縫上面一道光寫「小」，磚塊下面寫「大」。現在過得去就亮，過不去就暗
+func _draw_gate(k: int, y: float) -> void:
 	var r: Rules = m.rules
 	var lv: Levels = r.levels
-	for p in range(lv.plat_first[k], lv.plat_first[k] + lv.plat_count[k] - 1):
-		if r.smashed.has(p) or r.smashed.has(p + 1) or lv.plat_left[p + 1] - lv.plat_right[p] != Levels.CELL_W:
+	var first: int = lv.plat_first[k]
+	var n: int = lv.plat_count[k]
+	for p in range(first, first + n - 1):
+		if lv.plat_right[p] == lv.plat_left[p + 1]:
 			continue
-		var cx: float = m._snap(m._sx(lv.plat_right[p] + Levels.CELL_W / 2))
-		var bob := PX if int(m.anim_t * 4.0) % 2 == 0 else 0.0
-		for i in 3:
-			m.draw_rect(Rect2(cx - 7.5 + i * PX, y + 33.0 + i * PX + bob, 15.0 - i * 6.0, PX), C_ICE if r.size == 1 else C_STONE)
+		var x: float = m._snap(m._sx(lv.plat_right[p]))
+		var on: bool = r.size == 1
+		var step := int(m.anim_t * 8.0) % 4
+		for i in 4:                      # 往下跑的箭頭
+			var lit: bool = (i + 4 - step) % 4 < 2
+			var ay := y - 66.0 + i * 18.0
+			for j in 4:
+				m.draw_rect(Rect2(x + j * PX, ay + j * PX, TILE - j * 6.0, PX), C_ICE if lit or on else C_LOW)
+		m.draw_rect(Rect2(x, y - PX, TILE, 30), C_ICE if on and int(m.anim_t * 6.0) % 2 == 0 else C_BG)
+		_sign("小", x + TILE / 2.0, y + 36.0, C_ICE, on)
+	var bricks := range(first, first + n).filter(func(p): return lv.plat_kind[p] == Levels.BRICK and not r.smashed.has(p))
+	if bricks.is_empty():
+		return
+	var left: float = m._sx(lv.plat_left[bricks[0]])
+	var right: float = m._sx(lv.plat_right[bricks[-1]])
+	var signs := 3 if right - left > 400.0 else 1
+	for i in signs:
+		_sign("大", left + (right - left) * (i + 0.5) / signs, y + 36.0, C_GOLD, r.size >= Rules.BRICK_SIZE)
+
+
+func _sign(text: String, x: float, y: float, col: Color, on: bool) -> void:
+	var box := Rect2(m._snap(clampf(x - 39.0, TILE, W - TILE - 78.0)), m._snap(y), 78, 75)
+	m.draw_rect(box, col)
+	m.draw_rect(box.grow(-PX), col if on else C_BG)
+	m.draw_string(m.font, Vector2(box.position.x + 3.0, box.position.y + 63.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 72, C_BG if on else col)
 
 
 ## 裂痕從中間往兩邊長，快碎時整塊閃
@@ -339,16 +384,115 @@ func draw_hero() -> void:
 		for i in 16:
 			var p: Vector2 = (mid + Vector2.from_angle(TAU * i / 16.0 + m.anim_t) * (r.body() / SUB * 0.75)).snapped(Vector2(PX, PX))
 			m.draw_rect(Rect2(p, Vector2(PX * 2, PX * 2)), C_ICE)
-	if r.size == 1 and r.knock_level < 0:
+	var k := r.next_gate(2)
+	var need := r.gate_need(k) if k >= 0 else 0
+	if in_danger():
+		pass
+	elif need != 0 and r.knock_level < 0:       # 頭上直接說現在該做什麼
+		var bob := 6.0 if int(m.anim_t * 5.0) % 2 == 0 else 0.0
+		m._outlined("要變小！" if need < 0 else "要變大！", at - Vector2(0, r.body() / SUB + 15.0 + bob), C_ICE if need < 0 else C_GOLD)
+	elif r.size == 1 and r.knock_level < 0:
 		m._outlined("×%d" % Rules.SMALL_MULT, at - Vector2(0, r.body() / SUB + 9.0), C_ICE)
 	m._draw_rings()
 	for w in m.pops:
 		m._outlined(w.text, w.p, w.col)
 
 
-## 左上角：幾層裙子、沾到的特性、手上的能力。站在休息層上面時，畫面底寫三個能力做什麼
+## 這個玩法的天花板刺比較長；快被追上時整排閃紅
+func _draw_ceiling() -> void:
+	var r: Rules = m.rules
+	var spike: Array = m.lay.ceiling_spike
+	for c in 15:
+		m.draw_texture_rect_region(m.atlas_tex[m.theme_idx], Rect2(c * 48.0, m._snap(m.ceiling_y), 48, 48), Rect2(spike[0] * 8, spike[1] * 8, 8, 8))
+	if not in_danger():
+		return
+	if int(m.anim_t * 10.0) % 2 == 0:
+		m.draw_rect(Rect2(0, m.ceiling_y - 9.0, W, 12), C_RED)
+	var k := r.next_gate(2)
+	var need := r.gate_need(k) if k >= 0 else 0
+	var what := "快往下！" if need == 0 else "快往下滑，變小！" if need < 0 else "快吃蛋糕，變大！"
+	_band("天花板追上來了，" + what, m.H * 0.5, C_ORANGE if need == 0 else C_ICE if need < 0 else C_GOLD)
+
+
+func _band(text: String, y: float, col: Color) -> void:
+	var w: float = m.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x
+	m.draw_rect(Rect2(m._snap(W / 2 - w / 2 - 18.0), m._snap(y) - 42.0, m._snap(w) + 36.0, 60), C_BG)
+	m._outlined(text, Vector2(W / 2, m._snap(y)), col)
+
+
+## 還沒學會的人：一句話寫現在要做什麼，要往下滑的時候旁邊有手示範
+func _draw_lesson() -> void:
+	var r: Rules = m.rules
+	var k := r.next_gate(2)
+	if k < 0:
+		return
+	var need := r.gate_need(k)
+	var text := ""
+	match r.levels.gate[k]:
+		Levels.Gate.SLIT:
+			text = "快速往下滑，變小鑽過縫" if need < 0 else "夠小了！走到有箭頭的縫"
+		Levels.Gate.WALL:
+			text = "吃蛋糕，變大才壓得碎磚塊" if need > 0 else "夠大了！站著壓碎磚塊"
+		Levels.Gate.BOTH:
+			text = "走到有箭頭的縫" if r.size == 1 else "站到磚塊上壓碎它"
+	if not in_danger() and m.pickup_t <= 0.0:      # 同一個位置只留一句話
+		_band(text, m.ceiling_y + 150.0, C_ICE if need < 0 else C_GOLD if need > 0 else C_TEXT)
+	if need < 0:
+		var u := fmod(m.anim_t, 0.9) / 0.9
+		var hy: float = m.H - 330.0 + 150.0 * minf(u * 1.8, 1.0)
+		for i in 5:
+			m.draw_rect(Rect2(W / 2 - 3.0, m.H - 330.0 + i * 30.0, 6, 15), C_ICE)
+		m.draw_texture_rect(pics.hand, Rect2(Vector2(W / 2 - 27.0, m._snap(hy)), pics.hand.get_size() * PX * 2.0), false)
+
+
+## 死因：[發生什麼事, 為什麼, 下次怎麼做]。死掉當下寫在畫面中間，結算頁再寫一次
+func _death_lines() -> Array:
+	var r: Rules = m.rules
+	match r.death:
+		Rules.Death.CEILING:
+			if r.stuck_level == r.on_level and r.stuck():
+				if r.levels.gate[r.on_level] == Levels.Gate.WALL:
+					return ["被天花板追上！", "太小隻，壓不碎磚塊", "下次先吃蛋糕變大"]
+				if r.stuck_size > 1:
+					return ["被天花板追上！", "太大隻，鑽不過縫", "下次快速往下滑，變小再鑽"]
+				return ["被天花板追上！", "來不及走到縫", "下次早一點往箭頭走"]
+			return ["被天花板追上！", "走太慢了", "下次早一點往下跳"]
+		Rules.Death.BOTTOM:
+			return ["摔出畫面了！", "掉太快", "下次等畫面跟上再跳"]
+		Rules.Death.SPIKE:
+			return ["踩到尖刺！", "最小隻，再受傷就結束", "下次先吃蛋糕補心"]
+	return ["碰到怪物！", "最小隻，再受傷就結束", "下次先吃蛋糕補心"]
+
+
+func death_text() -> String:
+	var t := _death_lines()
+	return t[0].trim_suffix("！") + "：" + t[1]
+
+
+func draw_death() -> void:
+	var t := _death_lines()
+	var y: float = m._snap(m.H * 0.42)
+	m.draw_rect(Rect2(0, y - 150.0, W, 372), C_BG)
+	m.draw_rect(Rect2(0, y - 150.0, W, 6), C_RED)
+	m.draw_rect(Rect2(0, y + 216.0, W, 6), C_RED)
+	var hw: Vector2 = pics.heart_off.get_size() * PX * 1.5
+	for i in Rules.SIZE_MAX:
+		m.draw_texture_rect(pics.heart_off, Rect2(Vector2(m._snap(W / 2 + (i - Rules.SIZE_MAX / 2.0) * 60.0 + (60.0 - hw.x) / 2.0), y - 120.0), hw), false)
+	var w: float = m.font.get_string_size(t[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 72).x
+	m.draw_string(m.font, Vector2(m._snap(W / 2 - w / 2), y + 24.0), t[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 72, C_ORANGE)
+	m._outlined(t[1], Vector2(W / 2, y + 102.0), C_TEXT)
+	m._outlined(t[2], Vector2(W / 2, y + 168.0), C_GOLD)
+
+
+## 左上角：幾顆心（就是大小）、沾到的特性、手上的能力。站在休息層上面時，畫面底寫三個能力做什麼
 func draw_hud() -> void:
 	var r: Rules = m.rules
+	_draw_ceiling()
+	if _hurt_t > 0.0:
+		for box in [Rect2(0, m.ceiling_y, 24, m.H), Rect2(W - 24.0, m.ceiling_y, 24, m.H), Rect2(0, m.H - 24.0, W, 24)]:
+			m.draw_rect(box, C_RED)
+	if r.levels.learn and r.deepest < Levels.LEARN_END:
+		_draw_lesson()
 	var y: float = m._snap(m.ceiling_y + TILE + 12.0)
 	# 地板鋪得滿，字和圖示後面墊底色才看得清楚
 	var rows: int = (r.skills.size() + 7) / 8
@@ -356,7 +500,10 @@ func draw_hud() -> void:
 	var wide: float = maxf(m.font.get_string_size("%d 分" % r.score, HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x, m.font.get_string_size("第 %d 樓" % (r.deepest + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x) + 24.0
 	m.draw_rect(Rect2(W - TILE - wide, y - 9.0, wide, 96.0), C_BG)
 	for i in Rules.SIZE_MAX:
-		m.draw_texture_rect(pics["layer" if i < r.size else "layer_off"], Rect2(TILE + 12.0 + i * 39.0, y + 9.0, 33, 15), false)
+		var on: bool = i < r.size or i == r.size and _lost_t > 0.0 and int(_lost_t * 12.0) % 2 == 0
+		if r.size == 1 and i == 0 and int(m.anim_t * 8.0) % 4 == 0:      # 最後一顆一直閃
+			on = false
+		m.draw_texture_rect(pics.heart if on else pics.heart_off, Rect2(Vector2(TILE + 12.0 + i * 39.0, y), pics.heart.get_size() * PX), false)
 	var x := TILE + 12.0 + Rules.SIZE_MAX * 39.0 + 9.0
 	if Art.TRAITS.has(r.trait_now) and (r.trait_left == 0 or r.trait_left > 90 or r.trait_left / 8 % 2 == 0):
 		m.draw_texture_rect(pics[Art.TRAITS[r.trait_now].id], Rect2(x, y, 24, 24), false)

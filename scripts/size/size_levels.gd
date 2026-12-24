@@ -1,41 +1,73 @@
 extends "res://scripts/rules/stairs_levels.gd"
-## 變大變小玩法的樓層：每層鋪一整排地板，切成 3 到 6 格一塊（壓碎時一塊一塊掉），中間留大洞或窄縫。
-## 窄縫只有 1 格寬，只有最小的公主掉得下去。跟原本一樣只看 (seed, 第幾層)，不看玩家。
+## 變大變小玩法的樓層。每隔幾層就有一道關卡，大小不對就過不去，會被天花板追上：
+##   窄縫關：整排鐵板，再大也壓不碎，只有 1 格寬的縫，只有最小隻掉得下去
+##   磚塊關：整排裂開的磚，沒有洞，只有最大隻壓得碎。磚上一定有兩個蛋糕，最小隻也補得回來
+##   二選一：半排鐵板半排磚，小隻走縫、大隻壓磚，中間的大小兩邊都過不去
+## 其他層是切成 3 到 6 格一塊的地板，留兩個大洞。跟原本一樣只看 (seed, 第幾層)，不看玩家。
 ## 生成時保證：從上一層每個洞掉下來都有安全的地方落腳，而且從那裡不用碰尖刺就走得到這一層的某個洞。
+## learn = 還沒學會的人：前面幾層的關卡固定，一次只教一件事。
 
 const SizeTable := preload("res://scripts/size/size_table.gd")
 const ICE: int = 6                      # 接在 Kind 後面的第七種地板
+const STEEL: int = 7                    # 窄縫關的鐵板
+const BRICK: int = 8                    # 磚塊關的裂磚
+enum Gate { NONE, SLIT, WALL, BOTH }    # 關卡：窄縫、磚塊、二選一
+const GATE_START: int = 3               # 第一道關卡在第幾層（從 0 算）
+const LEARN := {3: Gate.WALL, 6: Gate.SLIT, 9: Gate.WALL, 11: Gate.SLIT, 14: Gate.BOTH}   # 教學：先教變大，再教變小
+const LEARN_END: int = 15
 const SIZE_STREAM: int = 21
 const CAKE_STREAM: int = 22
 const SKILL_STREAM: int = 23
+const GATE_STREAM: int = 24
 const SEG_MIN: int = 3                  # 一塊地板幾格
 const SEG_MAX: int = 6
 const TRIES_ROW: int = 60
 const WALK_MAX: int = 12                # 從落腳處走到洞口最多幾格
 const DROP_REACH: int = 3               # 掉一層的時間裡，最慢的公主也挪得動幾格
 const OPEN_RUN: int = 2                 # 同一格最多連幾層是空的，不然會一路掉到畫面底
-const SLIME_ROOM: int = 8               # 有史萊姆的那段至少幾格
+const SLIME_ROOM: int = 7               # 有史萊姆的那段至少幾格
 const SLIME_GAP: int = 4                # 史萊姆離洞口那頭幾格
 const CAKE_UP: int = 18 * SUB           # 蛋糕中心離地板多高
+const CAKES_MAX: int = 4
+const SLIT_WALK: int = 13
 const PAD := [[0, 7], [11, 6], [21, 7]]            # 休息層上面那層：兩個大洞，三塊都跳得到
 const REST := [[0, 9], [9, 10], [19, 9]]           # 休息層：三塊緊接著，窄的公主也漏不下去
 
-var cake_x: PackedInt64Array = []       # 每層最多一個蛋糕，-1 = 沒有
-var sealed: Dictionary = {}             # 只有窄縫的那幾層
+var cakes_x: Array[PackedInt64Array] = []        # 每層的蛋糕放在哪，一層最多 CAKES_MAX 個
+var gate: PackedInt64Array = []         # 每層是哪種關卡
+var learn: bool = false
+var _next_gate: int = GATE_START
+var _last_gate: int = Gate.NONE
+var _gate_rng: Rng
 var _holes: Array = []                  # 上一層的洞 [左邊第幾格, 幾格寬]
 var _open: PackedInt64Array = []        # 每一格連續空了幾層
 var _size_table: SizeTable
 
 
-func _init(run_seed: int, diff_table: Table) -> void:
+func _init(run_seed: int, diff_table: Table, teach: bool = false) -> void:
 	super._init(run_seed, diff_table)
+	learn = teach
+	_gate_rng = Rng.new(run_seed, GATE_STREAM)
 	_size_table = diff_table
 	_open.resize(CELL_COUNT)
 
 
-## 休息層和它上面那層：再大也壓不碎
-func is_tough(level: int) -> bool:
+## 休息層和它上面那層
+func is_calm(level: int) -> bool:
 	return is_rest(level) or is_rest(level + 1)
+
+
+## 這塊壓不碎也炸不掉：鐵板、休息層
+func is_solid(p: int, level: int) -> bool:
+	return plat_kind[p] == STEEL or is_calm(level)
+
+
+## 從第 level 層（含）往下 far 層內的第一道關卡在哪，沒有回 -1
+func gate_ahead(level: int, far: int) -> int:
+	for k in range(level, mini(level + far + 1, gate.size())):
+		if gate[k] != Gate.NONE:
+			return k
+	return -1
 
 
 func cake_y(level: int) -> int:
@@ -55,8 +87,13 @@ func skill_order(level: int, n: int) -> PackedInt64Array:
 
 
 func _make_level(level: int) -> void:
+	gate.append(_pick_gate(level))
 	if level == 0:
 		_commit(level, [[10, 8, Kind.NORMAL]])
+	elif gate[level] != Gate.NONE:
+		_commit(level, _gate_row(level))
+		if gate[level] != Gate.SLIT:               # 壓碎哪裡都可能：下一層當成到處都會有人掉下來
+			_holes = [[2, 4], [8, 4], [14, 4], [20, 4]]
 	elif is_rest(level):
 		_commit(level, REST.map(func(c): return [c[0], c[1], Kind.NORMAL]))
 		_holes = [[4, 5], [12, 5], [20, 5]]        # 選完另外兩塊會消失：人只會從選的那塊的邊上下來
@@ -73,17 +110,14 @@ func _commit(level: int, segs: Array) -> void:
 		plat_left.append(s[0] * CELL_W)
 		plat_right.append((s[0] + s[1]) * CELL_W)
 		plat_kind.append(s[2])
-	var was_sealed: bool = sealed.has(level - 1)
 	_holes = holes_of(segs)
-	if _holes.all(func(h): return h[1] == 1):
-		sealed[level] = true
 	for c in CELL_COUNT:
 		_open[c] = _open[c] + 1 if _holes.any(func(h): return c >= h[0] and c < h[0] + h[1]) else 0
-	var plain: bool = level == 0 or is_tough(level)
+	var plain: bool = level == 0 or is_calm(level) or gate[level] != Gate.NONE
 	_add_monster(level, segs, plain)
 	_add_item(level, Item.NONE, 0)
 	gem_x.append_array([-1, -1])
-	_add_cake(level, segs, was_sealed, plain)
+	_add_cakes(level, segs)
 
 
 ## 一排地板裡的洞
@@ -99,62 +133,81 @@ static func holes_of(segs: Array) -> Array:
 	return out
 
 
+## 這層是不是關卡。間隔照難度表的 gate_gap，盡量跟上一道相反，才會一直變大變小
+func _pick_gate(level: int) -> int:
+	if learn and level < LEARN_END:
+		_next_gate = LEARN_END + 2
+		if LEARN.has(level):
+			_last_gate = LEARN[level]
+			return _last_gate
+		return Gate.NONE
+	if level < _next_gate or is_calm(level) or is_rest(level - 1):
+		return Gate.NONE
+	var gap: int = _size_table.at(_size_table.gate_gap, level)      # 十分之一層
+	_next_gate = level + maxi((gap + int(_gate_rng.next_u32() % 10)) / 10, 2)
+	var roll: int = int(_gate_rng.next_u32() % 1000)
+	if roll < _size_table.at(_size_table.both_permille, level):
+		return Gate.BOTH
+	if roll % 100 < 72 and _last_gate != Gate.NONE:
+		_last_gate = Gate.SLIT if _last_gate == Gate.WALL else Gate.WALL
+	else:
+		_last_gate = Gate.SLIT if roll % 2 == 0 else Gate.WALL
+	return _last_gate
+
+
+func _gate_row(level: int) -> Array:
+	var rng: Rng = Rng.new(_run_seed, SIZE_STREAM * 1000000 + level)
+	if gate[level] == Gate.WALL:
+		return _split([[0, CELL_COUNT]], BRICK)
+	var slit: int = 0
+	for i in 12:                            # 縫離上面每個洞都不要太遠，看到了還來得及走過去
+		slit = 4 + int(rng.next_u32() % (CELL_COUNT - 8))
+		if _holes.all(func(h): return absi(h[0] + h[1] / 2 - slit) <= SLIT_WALK):
+			break
+	if gate[level] == Gate.SLIT:
+		var out: Array = _split([[0, slit], [slit + 1, CELL_COUNT - slit - 1]], STEEL)
+		# 深一點的樓層，鐵板貼牆那塊換成尖刺：衝過頭會受傷
+		if int(rng.next_u32() % 1000) < _size_table.at(_size_table.spike_permille, level) and level >= 12:
+			var s: Array = out[0 if slit > CELL_COUNT / 2 else -1]
+			if _holes.all(func(h): return h[0] + h[1] < s[0] or h[0] > s[0] + s[1]):
+				s[2] = Kind.SPIKE
+		return out
+	var cut: int = CELL_COUNT / 2
+	slit = 4 + int(rng.next_u32() % 6)
+	if rng.next_u32() % 2 == 0:
+		return _split([[0, slit], [slit + 1, cut - slit - 1]], STEEL) + _split([[cut, cut]], BRICK)
+	return _split([[0, cut]], BRICK) + _split([[cut, cut - slit - 1], [CELL_COUNT - slit, slit]], STEEL)
+
+
 func _roll_row(level: int) -> Array:
 	var rng: Rng = Rng.new(_run_seed, SIZE_STREAM * 1000000 + level)
-	var roll: int = int(rng.next_u32() % 1000)
-	var seal: int = _size_table.at(_size_table.seal_permille, level)
-	if sealed.has(level - 1):               # 不連兩層封死
-		seal = 0
-	var type: int = 2 if roll < seal else 1 if roll < seal + _size_table.at(_size_table.wall_permille, level) else 0
 	for i in TRIES_ROW:
-		var holes: Array = _roll_holes(type, rng)
+		var holes: Array = _roll_holes(level, rng)
 		if holes.is_empty():
 			continue
-		var segs: Array = _roll_segs(level, holes, rng, i < TRIES_ROW / 2)
+		var segs: Array = _roll_segs(level, holes, rng, i < TRIES_ROW * 2 / 3)
 		if _row_ok(segs):
 			return segs
-		if i == TRIES_ROW * 2 / 3:
-			type = 0
 	fallback_count += 1
 	return _safe_row()
 
 
-## 洞的位置。0 = 兩個大洞、1 = 一條窄縫＋遠處一個大洞、2 = 只有窄縫
-func _roll_holes(type: int, rng: Rng) -> Array:
-	var out: Array = []
-	if type == 0:
-		var a: int = 4 + int(rng.next_u32() % 3)
-		var b: int = 4 + int(rng.next_u32() % 3)
-		var x: int = int(rng.next_u32() % 12)
-		var y: int = x + a + 5 + int(rng.next_u32() % 9)
-		if x > 0 and x < SEG_MIN:
-			x = 0
-		if y + b > CELL_COUNT:
-			y = CELL_COUNT - b
-		elif CELL_COUNT - y - b < SEG_MIN:
-			b = CELL_COUNT - y
-		if b > 7 or y - x - a < 4:
-			return []
-		out = [[x, a], [y, b]]
-	elif type == 1:
-		var w: int = 4 + int(rng.next_u32() % 2)
-		var side: bool = rng.next_u32() % 2 == 0
-		var big: int = int(rng.next_u32() % 6)
-		if big < SEG_MIN:
-			big = 0
-		var slit: int = big + w + 9 + int(rng.next_u32() % 6)
-		if slit > CELL_COUNT - 1 - SEG_MIN:
-			return []
-		out = [[big, w], [slit, 1]]
-		if not side:                        # 左右翻
-			out = [[CELL_COUNT - slit - 1, 1], [CELL_COUNT - big - w, w]]
-	else:
-		var x: int = SEG_MIN + int(rng.next_u32() % 9)
-		var y: int = x + 9 + int(rng.next_u32() % 7)
-		if y > CELL_COUNT - 1 - SEG_MIN:
-			return []
-		out = [[x, 1], [y, 1]]
-	return out
+## 洞的位置：兩個大洞，越深越窄（最窄 4 格，最大隻也過得去）
+func _roll_holes(level: int, rng: Rng) -> Array:
+	var more: int = 3 if level < 20 else 2
+	var a: int = 4 + int(rng.next_u32() % more)
+	var b: int = 4 + int(rng.next_u32() % more)
+	var x: int = int(rng.next_u32() % 12)
+	var y: int = x + a + 5 + int(rng.next_u32() % 9)
+	if x > 0 and x < SEG_MIN:
+		x = 0
+	if y + b > CELL_COUNT:
+		y = CELL_COUNT - b
+	elif CELL_COUNT - y - b < SEG_MIN:
+		b = CELL_COUNT - y
+	if b > 7 or y - x - a < 4:
+		return []
+	return [[x, a], [y, b]]
 
 
 func _roll_segs(level: int, holes: Array, rng: Rng, dress: bool) -> Array:
@@ -162,6 +215,10 @@ func _roll_segs(level: int, holes: Array, rng: Rng, dress: bool) -> Array:
 	var spike_p: int = _size_table.at(_size_table.spike_permille, level)
 	var spring_p: int = _size_table.at(_size_table.spring_permille, level)
 	var ice_p: int = _size_table.at(_size_table.ice_permille, level)
+	if learn and level < LEARN_END:         # 教學：第 8 層起才有尖刺
+		spike_p = 0 if level < 7 else 500
+	if gate[level - 1] != Gate.NONE and gate[level - 1] != Gate.SLIT:
+		spike_p = 0                         # 剛壓碎磚塊掉下來，看不到底下
 	var c: int = 0
 	for h in holes + [[CELL_COUNT, 0]]:
 		var n: int = h[0] - c
@@ -253,14 +310,14 @@ func _safe_row() -> Array:
 	return _split([[0, 8], [12, 8], [24, 4]])
 
 
-static func _split(runs: Array) -> Array:
+static func _split(runs: Array, kind: int = Kind.NORMAL) -> Array:
 	var out: Array = []
 	for r in runs:
 		var at: int = r[0]
 		var n: int = r[1]
 		while n > 0:
 			var w: int = n if n <= SEG_MAX else mini(4, n - SEG_MIN)
-			out.append([at, w, Kind.NORMAL])
+			out.append([at, w, kind])
 			at += w
 			n -= w
 	return out
@@ -301,13 +358,19 @@ func _add_monster(level: int, segs: Array, plain: bool) -> void:
 		_add_mob(Mob.NONE, 0, 1, 0, 60, 0)
 
 
-## 蛋糕放在安全的地板上。剛過封死的那層比較容易有，讓甩掉一層的人補得回來
-func _add_cake(level: int, segs: Array, was_sealed: bool, plain: bool) -> void:
+## 蛋糕放在安全的地板上。磚塊關上面一定有兩個、一左一右，小隻吃完剛好壓得碎；前一層也容易有
+func _add_cakes(level: int, segs: Array) -> void:
 	var rng: Rng = Rng.new(_run_seed, CAKE_STREAM * 1000000 + level)
-	var p: int = _size_table.at(_size_table.cake_permille, level) + (300 if was_sealed else 0)
-	var x: int = -1
-	var safe: Array = segs.filter(func(s): return s[2] in [Kind.NORMAL, ICE])
-	if not plain and not safe.is_empty() and int(rng.next_u32() % 1000) < p:
-		var s: Array = safe[int(rng.next_u32() % safe.size())]
-		x = s[0] * CELL_W + CELL_W + int(rng.next_u32() % maxi((s[1] - 2) * CELL_W + 1, 1))
-	cake_x.append(x)
+	var out: PackedInt64Array = []
+	if gate[level] == Gate.WALL:
+		var c: int = 5 + int(rng.next_u32() % 9)
+		out = [c * CELL_W, (c + 8 + int(rng.next_u32() % 3)) * CELL_W]
+	elif gate[level] == Gate.NONE and not is_calm(level) and level > 0:
+		var p: int = _size_table.at(_size_table.cake_permille, level)
+		if learn and level < LEARN_END:
+			p = 1000 if LEARN.get(level + 1, 0) == Gate.WALL or level == 1 else 0
+		var safe: Array = segs.filter(func(s): return s[2] in [Kind.NORMAL, ICE])
+		if not safe.is_empty() and int(rng.next_u32() % 1000) < p:
+			var s: Array = safe[int(rng.next_u32() % safe.size())]
+			out = [s[0] * CELL_W + CELL_W + int(rng.next_u32() % maxi((s[1] - 2) * CELL_W + 1, 1))]
+	cakes_x.append(out)

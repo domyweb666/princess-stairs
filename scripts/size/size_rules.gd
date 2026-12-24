@@ -1,7 +1,7 @@
 extends "res://scripts/rules/stairs_rules.gd"
 ## 變大變小玩法的規則：身體大小就是血量。沿用 stairs_rules.gd 的座標、時間、事件格式，跟大小有關的每一步在這裡重寫。
-## 大小 1 到 4：吃蛋糕多一層蛋糕裙（變大），往下滑甩掉一層（變小），受傷也少一層，最小的時候再受傷就結束。
-## 小：快、鑽得過窄縫。大：慢，但站著的地板會被壓碎，尖刺也壓得碎。
+## 大小 1 到 3，剛好就是剩幾顆心：吃蛋糕多一層蛋糕裙（變大），往下滑甩掉一層（變小），受傷也少一層，最小的時候再受傷就結束。
+## 小：快、鑽得過窄縫。大：慢，但站著的地板會被壓碎，磚塊關、尖刺也壓得碎。中間的大小兩種關卡都過不去。
 ## 動作 = 左右（0、1、2）加上 SHED。跟父類別一樣全整數、每秒 60 拍，同一個 seed 加同一串動作結果一定一樣。
 
 const SizeLevels := preload("res://scripts/size/size_levels.gd")
@@ -10,21 +10,29 @@ const SHED: int = 4                     # 動作的這個位元 = 往下滑
 
 # 以下用大小當索引，第 0 格不用
 const SIZE_START: int = 2
-const SIZE_MAX: int = 4
-const HEIGHT: PackedInt64Array = [0, 32 * SUB, 48 * SUB, 64 * SUB, 80 * SUB]
-const FOOT: PackedInt64Array = [0, 7 * SUB, 12 * SUB, 17 * SUB, 22 * SUB]       # 腳的半寬。窄縫 24 px：只有大小 1 掉得下去
-const HALF: PackedInt64Array = [0, 10 * SUB, 15 * SUB, 20 * SUB, 25 * SUB]      # 身體半寬
-const SPEED: PackedInt64Array = [0, 100, 85, 70, 56]
-const BOUNCE: PackedInt64Array = [0, -150, -136, -122, -110]
-const CRACK_TICKS: PackedInt64Array = [0, 0, 0, 34, 20]                         # 站上去多久壓碎
+const SIZE_MAX: int = 3
+const HEIGHT: PackedInt64Array = [0, 32 * SUB, 48 * SUB, 80 * SUB]
+const FOOT: PackedInt64Array = [0, 7 * SUB, 12 * SUB, 22 * SUB]       # 腳的半寬。窄縫 24 px：只有大小 1 掉得下去
+const HALF: PackedInt64Array = [0, 10 * SUB, 15 * SUB, 25 * SUB]      # 身體半寬
+const SPEED: PackedInt64Array = [0, 100, 85, 62]
+const BOUNCE: PackedInt64Array = [0, -150, -136, -112]
+const CRACK_TICKS: PackedInt64Array = [0, 0, 0, 30]                         # 站上去多久壓碎
 const CRUSH_SIZE: int = 3                                                        # 多大開始壓碎地板
 
-const HURT_INVULN: int = 80
+const HURT_INVULN: int = 70
+const HURT_FREEZE: int = 7              # 受傷停格，看得清楚少了一顆心
 const GROW_INVULN: int = 15             # 剛變大：頭可能頂到東西，給一點時間
 const SHED_WAIT: int = 16               # 兩次甩掉至少隔幾拍
 const TRAIT_TICKS: int = 480            # 尖刺、冰的特性留 8 秒；彈簧用一次
 const ICE_GRIP: int = 5                 # 在冰上每拍最多改變多少速度
-const FOLLOW: int = PLAY_H * 58 / 100   # 人低於畫面這裡，畫面就追
+const CEILING_HIT: int = 34 * SUB       # 這個玩法的天花板尖刺比較長
+const BRICK_SIZE: int = 2               # 磚塊關：多大開始壓得碎。只有最小隻壓不碎，跟窄縫剛好相反
+const BRICK_TICKS: PackedInt64Array = [0, 0, 30, 14]                       # 磚塊關站上去多久壓碎，最大隻快很多
+const LEARNED_SCORE: int = 60           # 最高分到這裡就算學會，之後不再走教學樓層
+const LEARN_SPEED: int = 72             # 教學那幾層，畫面慢一點（百分之幾）
+const GATE_PIN: int = 45                # 卡在關卡上被天花板壓著，隔幾拍再扣一次
+const TRAIT_FROM: int = 20              # 從第幾層開始才會沾上特性：先學會大小
+const FOLLOW: int = PLAY_H * 46 / 100   # 人低於畫面這裡，畫面就追
 const FOLLOW_MAX: int = 150             # 每拍最多追多少：比全速往下掉慢，一路掉不停還是會掉出畫面
 const CAKE_HIT: int = 16 * SUB
 const PIECE_WAIT: int = 26              # 甩掉的裙子落地後留多久
@@ -45,16 +53,17 @@ const WALL_TICKS: int = 20
 const GRAZE_W: int = 42 * SUB
 const LOOSE_TICKS: int = 300
 const LOOSE_PULL: int = 100 * SUB
-const CRUMBS_EVERY: int = 4
+const CRUMBS_EVERY: int = 5
 
 const PT_CRUSH: int = 1
 const SMALL_MULT: int = 2               # 最小的時候每下一樓算兩倍：危險換分數
-const PT_SQUEEZE: int = 5
+const PT_GATE: int = 5                  # 過一道關卡
 const PT_MOB: int = 5
 const PT_GRAZE: int = 5
 const PT_BOUNCE: int = 2
 const PT_FULL: int = 10                 # 已經最大還吃蛋糕
 
+const Levels_Gate := SizeLevels.Gate
 enum Trait { NONE, SPRING, SPIKE, ICE }
 ## 兩個兩個一對，編號差最後一個位元。單獨拿有用，湊成一對才會誇張
 enum Skill { RUSH, PIERCE, CRUMBS, FULL, GHOST, GRAZE, BOMB, LOOT, KID, GUARD, SWAP, SLOW, SPRINGY, WALL, THORNS, SNAP, GIFT }
@@ -86,7 +95,10 @@ var hole_hi: int = -1
 var run_n: int = 0                      # 沒站穩、連續壓碎幾塊
 var best_run: int = 0
 var crushes: int = 0
-var squeezes: int = 0
+var stuck_level: int = -1               # 被天花板壓在哪道關卡上、那時候多大：結算頁說死因用
+var stuck_size: int = 0
+var gates: int = 0                      # 過了幾道關卡
+var gate_done: Dictionary = {}
 var cakes: int = 0
 var grazes: int = 0
 var sheds: int = 0
@@ -105,9 +117,9 @@ func clone() -> RefCounted:
 	for key in ["tick", "camera_y", "cam_acc", "ceil_y", "x", "feet", "vy", "on_plat", "on_level", "hp", "invuln", "knock_level", "knock_x",
 			"death", "last_hurt", "hp_lost", "kills", "breather_left", "deepest", "score", "freeze_left", "smashes",
 			"size", "face", "vx", "trait_now", "trait_left", "shed_wait", "want_shed", "kids", "ward_left", "shield", "snap_ready", "slow_left",
-			"wall_left", "wall_vx", "hole_lo", "hole_hi", "run_n", "best_run", "crushes", "squeezes", "cakes", "grazes", "sheds"]:
+			"wall_left", "wall_vx", "hole_lo", "hole_hi", "run_n", "best_run", "crushes", "gates", "stuck_level", "stuck_size", "cakes", "grazes", "sheds"]:
 		c.set(key, get(key))
-	for key in ["mob_dead", "smashed", "picked", "cracks", "cake_taken", "grazed", "skills", "has"]:
+	for key in ["mob_dead", "smashed", "picked", "cracks", "cake_taken", "gate_done", "grazed", "skills", "has"]:
 		c.set(key, get(key).duplicate())
 	c.pieces = pieces.duplicate(true)
 	c.loose = loose.duplicate(true)
@@ -196,7 +208,9 @@ func _count_down() -> void:
 ## 畫面照難度表往下捲；人快到畫面底時跟著追，但追不上一路全速掉
 func _scroll() -> void:
 	if not resting():
-		var speed: int = BREATHER_PERMILLE if breather_left > 0 else 1000
+		var speed: int = BREATHER_PERMILLE if breather_left > 0 and not stuck() else 1000
+		if levels.learn and deepest < SizeLevels.LEARN_END:
+			speed = speed * LEARN_SPEED / 100
 		var per: int = levels.table.get_level_ms(deepest) * 60
 		cam_acc += Levels.GAP_Y * speed
 		var adv: int = cam_acc / per
@@ -260,7 +274,7 @@ func _move(action: int) -> void:
 		else:
 			_find_hole(on_level)
 			_leave()
-	if on_plat >= 0 and size >= CRUSH_SIZE:
+	if on_plat >= 0 and size >= BRICK_SIZE:
 		_crack(on_level)
 
 
@@ -294,9 +308,7 @@ func _find_hole(k: int) -> void:
 	if lo >= 0 and hi >= 0 and hi - lo <= Levels.CELL_W:
 		hole_lo = lo
 		hole_hi = hi
-		squeezes += 1
-		score += PT_SQUEEZE
-		events.append(["squeeze", k])
+		_pass_gate(k, Levels_Gate.SLIT)
 
 
 ## 掉落時被旁邊的地板擋住。剛離開的那層不擋（走出去要能馬上往回鑽），窄縫例外
@@ -350,17 +362,51 @@ func _fall() -> void:
 			_find_hole(k)
 			_graze_row(k)
 		return
-	if has[Skill.PIERCE] and size >= CRUSH_SIZE and vy >= PIERCE_VY and not levels.is_tough(k) \
+	if has[Skill.PIERCE] and size >= CRUSH_SIZE and vy >= PIERCE_VY and not levels.is_solid(p, k) \
 			and (levels.plat_kind[p] != K.SPIKE or _spike_proof()):
 		_pass(k)
 		vy -= RUSH_COST + run_n * RUSH_TIRE if has[Skill.RUSH] else PIERCE_COST
 		vy = maxi(vy, 20)
 		for q in _under(k):
-			_crush(q)
+			if not levels.is_solid(q, k):
+				_crush(q)
 		freeze_left = 2
 		return
 	_pass(k)
 	_land(p, k, ly)
+
+
+## 過了第 k 層的關卡：how 是用縫還是用壓的
+func _pass_gate(k: int, how: int) -> void:
+	if levels.gate[k] == Levels_Gate.NONE or gate_done.has(k):
+		return
+	gate_done[k] = true
+	gates += 1
+	score += PT_GATE
+	events.append(["gate", k, how])
+
+
+## 腳下或下面 far 層內還沒過的關卡，沒有回 -1
+func next_gate(far: int) -> int:
+	var k: int = levels.gate_ahead(on_level if on_plat >= 0 else deepest + 1, far)
+	return -1 if k >= 0 and gate_done.has(k) else k
+
+
+## 要過第 k 層該變大還是變小：1 = 變大、-1 = 變小、0 = 現在就過得去
+func gate_need(k: int) -> int:
+	match levels.gate[k]:
+		Levels_Gate.SLIT:
+			return -1 if size > 1 else 0
+		Levels_Gate.WALL:
+			return 1 if size < BRICK_SIZE else 0
+		Levels_Gate.BOTH:
+			return 0
+	return 0
+
+
+## 站在過不去的關卡上
+func stuck() -> bool:
+	return on_plat >= 0 and levels.gate[on_level] != Levels_Gate.NONE and not gate_done.has(on_level)
 
 
 func _pass(k: int) -> void:
@@ -386,7 +432,7 @@ func _land(p: int, k: int, ly: int) -> void:
 		spring_off(p, k)
 	elif kind == ICE:
 		_take_trait(Trait.ICE)
-	elif kind == K.NORMAL and trait_now == Trait.SPRING and not levels.is_tough(k):
+	elif kind == K.NORMAL and trait_now == Trait.SPRING and not levels.is_calm(k):
 		if not has[Skill.SPRINGY]:
 			trait_now = Trait.NONE
 		score += PT_BOUNCE
@@ -395,9 +441,10 @@ func _land(p: int, k: int, ly: int) -> void:
 
 ## 彈起來。夠大的話順便把這塊踩碎，下次就掉過去了
 func spring_off(p: int, k: int) -> void:
-	if size >= CRUSH_SIZE and not levels.is_tough(k):
+	if size >= CRUSH_SIZE:
 		for q in _under(k):
-			_crush(q)
+			if not levels.is_solid(q, k):
+				_crush(q)
 	on_plat = -1
 	vy = BOUNCE[size]
 	feet -= SUB * 2
@@ -405,6 +452,8 @@ func spring_off(p: int, k: int) -> void:
 
 
 func _take_trait(t: int) -> void:
+	if deepest < TRAIT_FROM and not (has[Skill.THORNS] or has[Skill.SNAP] or has[Skill.SPRINGY]):
+		return
 	if t != trait_now:
 		events.append(["trait", t])
 	trait_now = t
@@ -419,11 +468,14 @@ func _under(k: int) -> Array:
 
 
 func _crack(k: int) -> void:
-	if levels.is_tough(k):
+	if levels.is_calm(k):
 		return
-	var wait: int = CRACK_TICKS[size] / (2 if has[Skill.RUSH] else 1)
 	for p in _under(k):
-		if not cracks.has(p):
+		var brick: bool = levels.plat_kind[p] == SizeLevels.BRICK
+		if not brick and size < CRUSH_SIZE:
+			continue
+		var wait: int = (BRICK_TICKS[size] if brick else CRACK_TICKS[size]) / (2 if has[Skill.RUSH] else 1)
+		if not cracks.has(p) and levels.plat_kind[p] != SizeLevels.STEEL:
 			cracks[p] = tick + wait
 			events.append(["crack", p])
 
@@ -456,8 +508,17 @@ func _crush(p: int) -> void:
 	best_run = maxi(best_run, run_n)
 	score += PT_CRUSH + (mini(run_n, 10) if has[Skill.RUSH] else 0)
 	events.append(["crush", p, run_n])
+	if levels.plat_kind[p] == SizeLevels.BRICK:
+		_pass_gate(_row_of(p), Levels_Gate.WALL)
 	if has[Skill.CRUMBS] and crushes % CRUMBS_EVERY == 0:
 		_drop_cake(clampi(x, levels.plat_left[p], levels.plat_right[p]), feet - 20 * SUB)
+
+
+func _row_of(p: int) -> int:
+	var k: int = levels.generated_count() - 1
+	while levels.plat_first[k] > p:
+		k -= 1
+	return k
 
 
 func _drop_cake(cx: int, cy: int) -> void:
@@ -479,7 +540,7 @@ func _shed() -> void:
 	size -= 1
 	sheds += 1
 	shed_wait = SHED_WAIT
-	pieces.append([x, feet - 8 * SUB, face * (70 if has[Skill.SWAP] else 30), -50, -1, -1, on_level if has[Skill.SWAP] and on_plat >= 0 and not levels.is_tough(on_level) else -1])
+	pieces.append([x, feet - 8 * SUB, face * (70 if has[Skill.SWAP] else 30), -50, -1, -1, on_level if has[Skill.SWAP] and on_plat >= 0 and not levels.is_calm(on_level) else -1])
 	events.append(["shed", size])
 	if has[Skill.GHOST]:
 		invuln = maxi(invuln, GHOST_TICKS)
@@ -564,11 +625,11 @@ func _explode(ex: int, ey: int) -> void:
 	var n: int = 0
 	var k0: int = maxi((ey - Levels.FIRST_Y + 40 * SUB) / Levels.GAP_Y, 0)
 	for k in range(k0, mini(k0 + 2, levels.generated_count())):
-		if not levels.is_tough(k):
+		if not levels.is_calm(k):
 			for p in range(levels.plat_first[k], levels.plat_first[k] + levels.plat_count[k]):
 				var spike: bool = levels.plat_kind[p] == K.SPIKE
 				# 同一層炸得比較寬，下一層只炸尖刺，不然會一路掉到底
-				if smashed.has(p) or k > k0 and not spike:
+				if smashed.has(p) or k > k0 and not spike or levels.plat_kind[p] == SizeLevels.STEEL:
 					continue
 				if maxi(levels.plat_left[p] - ex, ex - levels.plat_right[p]) <= (BLAST_R if spike else BLAST_R / 3):
 					_crush(p)
@@ -612,14 +673,16 @@ func _run_loose() -> void:
 func _eat() -> void:
 	var reach: int = HALF[size] + CAKE_HIT + (KID_REACH if kids > 0 else 0)
 	for k in _near_levels():
-		var cx: int = levels.cake_x[k]
-		if cx < 0 or cake_taken.has(k) or absi(x - cx) > reach:
-			continue
-		var cy: int = levels.cake_y(k)
-		if feet < cy - CAKE_HIT or feet - body() > cy + CAKE_HIT:
-			continue
-		cake_taken[k] = true
-		_grow(cx, cy)
+		for i in levels.cakes_x[k].size():
+			var id: int = k * SizeLevels.CAKES_MAX + i
+			var cx: int = levels.cakes_x[k][i]
+			if cake_taken.has(id) or absi(x - cx) > reach:
+				continue
+			var cy: int = levels.cake_y(k)
+			if feet < cy - CAKE_HIT or feet - body() > cy + CAKE_HIT:
+				continue
+			cake_taken[id] = true
+			_grow(cx, cy)
 	for c in loose.duplicate():
 		if c[3] < LOOSE_TICKS - 14 and absi(x - c[0]) <= reach and c[1] > feet - body() - CAKE_HIT and c[1] < feet + CAKE_HIT:
 			loose.erase(c)
@@ -741,11 +804,25 @@ func _hurt(source: int) -> void:
 		events.append(["hurt", source])
 		return
 	size -= 1
+	freeze_left = HURT_FREEZE
 	events.append(["ouch", source])
 
 
 func _ceiling() -> void:
-	if feet - body() >= ceil_y + CEIL_HIT:
+	if feet - body() >= ceil_y + CEILING_HIT:
+		return
+	if stuck():                             # 過不去又被追上：壓在關卡上一直扣，扣到最小隻才鑽得過縫
+		if stuck_level != on_level:
+			stuck_level = on_level
+			stuck_size = size
+		if invuln == 0:
+			_hurt(Death.CEILING)
+			invuln = mini(invuln, GATE_PIN)
+		if feet < ceil_y + CEILING_HIT and death == Death.NONE:      # 天花板壓到腳了
+			hp = 0
+			size = 1
+			death = Death.CEILING
+			events.append(["hurt", Death.CEILING])
 		return
 	if has[Skill.SNAP] and invuln == 0 and (trait_now == Trait.SPIKE or snap_ready > 0):
 		if trait_now != Trait.SPIKE:
@@ -756,7 +833,7 @@ func _ceiling() -> void:
 		events.append(["snap", 0])
 	else:
 		_hurt(Death.CEILING)
-	feet = ceil_y + CEIL_HIT + body() + SUB * 2
+	feet = ceil_y + CEILING_HIT + body() + SUB * 2
 	if death != Death.NONE:
 		return
 	on_plat = -1
@@ -769,15 +846,17 @@ func _ceiling() -> void:
 func _plan_knock() -> void:
 	var first: int = maxi((camera_y + KNOCK_DEPTH - Levels.FIRST_Y + Levels.GAP_Y - 1) / Levels.GAP_Y, on_level + 1)
 	for k in range(on_level + 1, first):
-		if levels.is_rest(k) and not picked.has(k):
+		if levels.is_rest(k) and not picked.has(k) or levels.gate[k] != Levels_Gate.NONE and not gate_done.has(k):
 			first = k
 			break
 	levels.ensure(first + 5)
 	var best: int = -1
 	var best_d: int = 1 << 40
 	for k in range(first, first + 5):
+		if k > first and best >= 0 and levels.gate[first] != Levels_Gate.NONE:
+			break
 		for p in range(levels.plat_first[k], levels.plat_first[k] + levels.plat_count[k]):
-			if smashed.has(p) or levels.plat_kind[p] != K.NORMAL and levels.plat_kind[p] != ICE:
+			if smashed.has(p) or levels.plat_kind[p] in [K.SPIKE, K.SPRING]:
 				continue
 			if levels.mob_kind[k] == Levels.Mob.SLIME and not mob_dead.has(k):
 				continue

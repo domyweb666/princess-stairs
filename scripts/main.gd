@@ -162,6 +162,7 @@ var loot: Array = []                   # 領獎噴出來的寶石：{"p", "v", "
 var rings: Array = []                  # 往外擴的圈：{"x", "y"（世界座標）, "r", "t"}
 var power_tex := []                    # 能力 -> [亮的圖, 暗的圖]
 var debug_powers: PackedStringArray = []   # --powers=2,1,0,3,0,1（順序照 Power），debug build 才有效
+var auto_style := "普通"         # --style=不變：變大變小的模擬玩家從來不換大小
 var debug_skills: PackedStringArray = []   # --skills=6,7（照 size_rules.gd 的 Skill），變大變小開局就帶，debug build 才有效
 var auto_idle := false                 # --idle：自動試玩時完全不按，拍天花板用
 var pops: Array = []                   # 飄起來的加分字：{"text", "p", "t", "col"}
@@ -207,6 +208,8 @@ func _ready() -> void:
 			auto_tier = a.split("=")[1]
 		elif a.begins_with("--powers=") and OS.is_debug_build():
 			debug_powers = a.split("=")[1].split(",")
+		elif a.begins_with("--style="):
+			auto_style = a.split("=")[1]
 		elif a.begins_with("--skills=") and OS.is_debug_build():
 			debug_skills = a.split("=")[1].split(",")
 		elif a == "--idle":
@@ -424,7 +427,7 @@ func _reset_world() -> void:
 	ach = Ach.new()
 	table = tables[store.mode]
 	if store.mode == "size":
-		rules = SizeRules.new(SizeLevels.new(run_seed, table), start_floor - 1)
+		rules = SizeRules.new(SizeLevels.new(run_seed, table, store.size_best < SizeRules.LEARNED_SCORE and start_floor == 1), start_floor - 1)
 		for id in debug_skills:
 			rules.learn(int(id))
 	else:
@@ -474,6 +477,7 @@ func _reset_world() -> void:
 		size_view.reset()
 	if autotest and size_view:
 		bot = SizeBot.new(auto_tier, run_seed)
+		bot.style = auto_style
 	elif autotest:
 		bot = StompBot.new(auto_tier, run_seed) if rules.stomp else Bot.new(auto_tier, run_seed)
 		bot.bold = 200
@@ -519,9 +523,9 @@ func _start_game() -> void:
 	hints = {} if rules.dive and store.top() == 0 else {"start": true, "glow": true, "bank": true}
 	if size_view:
 		hints = {}
-		_hint("start", "吃蛋糕變大！\n往下滑，甩掉一層變小")
-		pickup_t = 3.0
-	_hint("start", "跳下去踩怪物！" if rules.stomp else "跟著寶石跳下去！")
+		lbl_pickup.text = ""
+	else:
+		_hint("start", "跳下去踩怪物！" if rules.stomp else "跟著寶石跳下去！")
 	var gift := Outfits.start_power(store.worn, run_seed)
 	if rules.stomp and gift != Outfits.NO_POWER:
 		lbl_pickup.text = "開局帶「%s」！" % PowerArt.title(gift)
@@ -530,7 +534,7 @@ func _start_game() -> void:
 func _die() -> void:
 	state = State.DEAD
 	dead_t = 0.0
-	dead_vy = -400.0 if rules.death != Rules.Death.BOTTOM else 0.0
+	dead_vy = -400.0 if rules.death != Rules.Death.BOTTOM and not (size_view and rules.death == Rules.Death.CEILING) else 0.0
 	sprite.play("dying")
 	sprite.modulate = Color.WHITE
 	sprite.visible = true
@@ -585,7 +589,7 @@ func _finish_size() -> void:
 	var count: bool = start_floor == 1
 	result = {"dive": true, "size": true, "floor": r.floor_count(), "score": r.score, "old_best": old, "record": count and r.score > old,
 		"kills": r.kills, "items": r.cakes, "seconds": r.tick / 60, "death": r.death, "got": [], "gems": r.floor_count() / 5,
-		"crushes": r.crushes, "squeezes": r.squeezes, "cakes": r.cakes, "run": r.best_run, "skills": Array(r.skills)}
+		"crushes": r.crushes, "gates": r.gates, "cakes": r.cakes, "run": r.best_run, "skills": Array(r.skills)}
 	if count:
 		store.size_best = maxi(old, r.score)
 		store.earn(result.gems)
@@ -635,7 +639,7 @@ func _show_result(allow_banner: bool) -> void:
 	var h := ads.banner_height(result) if allow_banner and start_floor == 1 else 0.0
 	if not result_page.fits_banner(h):
 		h = 0.0
-	result_page.show_run(result, store, DEATH_TEXT.get(rules.death, ""), h)
+	result_page.show_run(result, store, size_view.death_text() if size_view else DEATH_TEXT.get(rules.death, ""), h)
 	_update_banner()
 
 ## 橫幅只在結算頁，打開成就頁時先收起來
@@ -1056,7 +1060,7 @@ func _process(delta: float) -> void:
 		_autotest_step(delta)
 	if state == State.DEAD:
 		dead_t += delta
-		if dead_t > DEAD_SCREEN_AFTER and not result_page.visible:
+		if dead_t > (1.8 if size_view else DEAD_SCREEN_AFTER) and not result_page.visible:
 			_after_death(delta)
 		dead_vy = min(dead_vy + 1900.0 * delta, 950.0)
 		if pos.y < H + 200:
@@ -1518,6 +1522,8 @@ func _draw() -> void:
 		_draw_active_items()
 		if size_view:
 			size_view.draw_hud()
+	elif size_view and state == State.DEAD and not result_page.visible:
+		size_view.draw_death()
 	if show_hitbox and state != State.TITLE:
 		_draw_hitboxes()
 
@@ -1541,7 +1547,7 @@ func _autotest_step(delta: float) -> void:
 		for e in rules.events:
 			var key: String = e[0] + (str(rules.levels.item_kind[e[1]]) if e[0] == "item" else "")
 			if e[0] in ["power", "blast", "blast_mob", "boom", "save", "stomp", "item", "helmet", "slam", "smash", "life", "bank", "lost",
-					"skill", "crush", "shed", "blast_at", "squeeze", "swap", "ouch", "guard", "snap", "kid", "wall"] and not auto_events.has(key):
+					"skill", "crush", "shed", "blast_at", "gate", "swap", "ouch", "guard", "snap", "kid", "wall"] and not auto_events.has(key):
 				auto_events[key] = auto_t + 0.12   # 晚幾格再拍，特效才出來
 		if size_view and rules.on_plat >= 0 and rules.levels.is_rest(rules.on_level + 1) and not auto_events.has("size_pad"):
 			auto_events.size_pad = auto_t + 0.1

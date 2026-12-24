@@ -347,6 +347,31 @@ bssssssbsssssssbssssssb.
 ..s......s........s....."""
 
 
+# 窄縫關的鐵板、磚塊關的裂磚：左右接得起來的一段
+STEEL = """
+hhhhhhhhhhhhhhhh
+wddddddddddddddw
+ddhddddddddddhdd
+dddddddddddddddd
+deeeeeeeeeeeeeed
+deddeddeddeddeed
+deeeeeeeeeeeeeed
+ddhddddddddddhdd
+eeeeeeeeeeeeeeee
+kkkkkkkkkkkkkkkk"""
+BRICK = """
+yyykyyyyyyyyykyy
+oookoooookoookoo
+ooookoookooookoo
+oookkoookoooookr
+rrrkrrrrrkrrrrkr
+kkkkkkkkkkkkkkkk
+ooooooookooookoo
+oookooookoookooo
+ookrooookkookooo
+rrkrrrrrrkrrkrrr"""
+
+
 def img(text):
     rows = [r for r in text.strip('\n').split('\n')]
     w = max(len(r) for r in rows)
@@ -364,4 +389,6 @@ if __name__ == '__main__':
     for name, text in ART.items():
         img(text).save(os.path.join(OUT, name + '.png'))
     img(ICE).save(os.path.join(OUT, 'ice.png'))
-    print(len(ART) + 1, '張')
+    img(STEEL).save(os.path.join(OUT, 'steel.png'))
+    img(BRICK).save(os.path.join(OUT, 'brick.png'))
+    print(len(ART) + 3, '張')

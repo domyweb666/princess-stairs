@@ -6,7 +6,7 @@ const DIR := "res://assets/size/"
 const SKILLS := [
 	{"id": "rush", "name": "越砸越快", "text": "地板壓得更快，連砸更多分"},
 	{"id": "pierce", "name": "一路砸穿", "text": "變大時從高處落下，直接砸穿"},
-	{"id": "crumbs", "name": "碎磚蛋糕", "text": "每壓碎 4 塊，掉一個蛋糕"},
+	{"id": "crumbs", "name": "碎磚蛋糕", "text": "每壓碎 5 塊，掉一個蛋糕"},
 	{"id": "full", "name": "吃飽護盾", "text": "變大時吃蛋糕，多一層護盾"},
 	{"id": "ghost", "name": "變小無敵", "text": "甩掉一層之後無敵 1 秒"},
 	{"id": "graze", "name": "擦刺得分", "text": "貼著尖刺掉下去，加 5 分"},

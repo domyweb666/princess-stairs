@@ -30,22 +30,41 @@ func _need(ok: bool, text: String) -> void:
 
 func _check_rows(t: Table) -> void:
 	var fallback := 0
-	var sealed := 0
+	var kinds := [0, 0, 0, 0]
 	for s in 40:
-		var lv := Levels.new(s, t)
+		var lv := Levels.new(s, t, s % 2 == 1)
 		lv.ensure(400)
 		fallback += lv.fallback_count
-		sealed += lv.sealed.size()
 		for k in lv.generated_count():
 			var end := 0
+			kinds[lv.gate[k]] += 1
+			_check_gate(lv, s, k)
 			for p in range(lv.plat_first[k], lv.plat_first[k] + lv.plat_count[k]):
 				var gap: int = lv.plat_left[p] - end
 				_need(gap == 0 or gap == Levels.CELL_W or gap >= 4 * Levels.CELL_W, "seed %d 第 %d 層的洞寬 %d" % [s, k, gap / 384])
 				_need(lv.plat_right[p] - lv.plat_left[p] >= 3 * Levels.CELL_W, "seed %d 第 %d 層有太窄的地板" % [s, k])
 				end = lv.plat_right[p]
 			_need(k == 0 or not lv.is_rest(k) or lv.plat_count[k] == 3, "休息層要三塊")
-			_need(not (lv.sealed.has(k) and lv.sealed.has(k - 1)), "連兩層封死")
-	print("樓層：16000 層，備案 %d 次，封死 %d 層" % [fallback, sealed])
+			_need(k == 0 or lv.gate[k] == 0 or lv.gate[k - 1] == 0, "連兩層都是關卡")
+	print("樓層：16000 層，備案 %d 次，一般 %d、窄縫關 %d、磚塊關 %d、二選一 %d" % [fallback, kinds[0], kinds[1], kinds[2], kinds[3]])
+
+
+## 關卡真的擋得住：窄縫關只有 1 格的縫、磚塊關沒有洞而且有兩個蛋糕、二選一兩種都有
+func _check_gate(lv: Levels, s: int, k: int) -> void:
+	if lv.gate[k] == Levels.Gate.NONE:
+		return
+	var segs := []
+	var bricks := 0
+	for p in range(lv.plat_first[k], lv.plat_first[k] + lv.plat_count[k]):
+		segs.append([lv.plat_left[p] / 384, (lv.plat_right[p] - lv.plat_left[p]) / 384])
+		bricks += int(lv.plat_kind[p] == Levels.BRICK)
+	var holes := Levels.holes_of(segs)
+	var where := "seed %d 第 %d 層的關卡" % [s, k]
+	if lv.gate[k] == Levels.Gate.WALL:
+		_need(holes.is_empty() and bricks == segs.size() and lv.cakes_x[k].size() == 2, where)
+	else:
+		_need(holes.size() == 1 and holes[0][1] == 1 and (bricks > 0) == (lv.gate[k] == Levels.Gate.BOTH), where)
+	_need(not lv.is_calm(k) and not lv.is_rest(k - 1), where + "跟休息層撞在一起")
 
 
 func _check_runs(t: Table) -> void:
@@ -54,8 +73,8 @@ func _check_runs(t: Table) -> void:
 	var ends := {}
 	for s in 240:
 		rng.seed = s
-		var a := Rules.new(Levels.new(s, t))
-		var b := Rules.new(Levels.new(s, t))
+		var a := Rules.new(Levels.new(s, t, s % 3 == 0))
+		var b := Rules.new(Levels.new(s, t, s % 3 == 0))
 		for i in s % 7:
 			var id := rng.randi() % Rules.SKILLS
 			a.learn(id)
