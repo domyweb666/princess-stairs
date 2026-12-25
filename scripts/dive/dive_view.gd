@@ -176,6 +176,9 @@ func new_run(go := true) -> void:
 	firing.clear()
 	for a in [bits, pops, rings, puffs, falls, trail, beams, zaps]:
 		a.clear()
+	if auto.has("cards"):           # 檢查四張卡
+		rules.cards = [Data.R.RICO, Data.R.CANDLE, Data.R.FORK, Data.R.CASING].slice(0, int(auto.cards))
+		rules.phase = Phase.CARDS
 	if auto.has("auto"):
 		screen = Screen.RUN
 		bot = Bot.new(rules, auto.auto, auto.get("style", "air"), 7)
