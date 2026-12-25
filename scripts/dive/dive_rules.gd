@@ -245,7 +245,7 @@ func can_spike() -> bool:
 
 ## 越深越貴，同一種東西買過一次就漲兩成
 func price(kind: String) -> int:
-	var p: float = Data.GOODS[kind].price * (1.0 + area() * 0.6 + int(opts.hard) * 0.12) * pow(1.35, int(sold.get(kind, 0)))
+	var p: float = Data.GOODS[kind].price * (1.0 + area() * 0.95 + int(opts.hard) * 0.12) * pow(1.5, int(sold.get(kind, 0)))
 	return int(p * (0.5 if opts.outfit == "santa" else 1.0))
 
 
@@ -290,7 +290,7 @@ func _grow() -> void:
 
 func _add(map: Array, mirror: bool) -> int:
 	var first_row := next_row
-	var more: float = float(Data.ROUTES[route].foes) + int(opts.hard) * 0.07 + maxi(0, stage - 2) * 0.05
+	var more: float = float(Data.ROUTES[route].foes) + int(opts.hard) * 0.07 + maxi(0, stage - 2) * 0.1
 	for line: String in map:
 		if mirror:
 			line = Levels.turn(line)
@@ -1553,7 +1553,9 @@ func _open_cards(from: String) -> void:
 	if route == "nest" and from == "rest":
 		n += 1
 	if from == "boss":
-		_heal(2)
+		_heal(1 + int(stage < Data.PER_AREA))
+	elif stage % Data.PER_AREA == Data.PER_AREA - 1:     # 下面就是首領，先喘口氣
+		_heal(1)
 	while cards.size() < n and not pool.is_empty():
 		var r: int = pool.pop_at(rng.randi_range(0, pool.size() - 1))
 		cards.append(r)

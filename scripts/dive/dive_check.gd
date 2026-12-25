@@ -17,6 +17,8 @@ func _init() -> void:
 		return
 	if a[0] == "sim":
 		print(sim(a[1], a[2], int(a[3]), kv))
+	if a[0] == "feel":
+		feel()
 	if a[0] == "boss":
 		print(boss(int(a[1]), a[2], int(a[3]), int(kv.get("hp", 4))))
 	if a[0] == "trace":
@@ -62,6 +64,70 @@ static func run_one(skill: String, how: String, s: int, kv: Dictionary) -> Rules
 			r.set_meta("stuck", "%d 種子 %d 樓 %d x %d grounded %s frozen %s rest %s beast %s %s y%d feet%d stun%d 首領%s 下面%s" % [r.tick, s, r.floor_n(), r.x, r.grounded, r.frozen, r.resting, r.beast.Mode.keys()[r.beast.mode], r.beast.move, r.beast.y, r.feet, r.beast.stun, r.boss != null, range(3).map(func(k): return r.rows.get(roundi(r.feet / 48.0) + k, []))])
 			break
 	return r
+
+
+## 手感和預告：起步、反向、煞車、每一招從預告到打到幾拍
+static func feel() -> void:
+	var air := func() -> Rules:
+		var r := Rules.new(1, {"first": false, "outfit": "blue", "hard": 0})
+		r.rows.clear()
+		r.foes.clear()
+		r.coins.clear()
+		r.alcoves.clear()
+		r.next_row = 1 << 30
+		r.grounded = false
+		r.beast.mode = r.beast.Mode.DIVE
+		r.beast.low_feet = 1e12
+		return r
+	var r: Rules = air.call()
+	r.x = 100.0
+	var n := 0
+	while r.vx < float(Data.FEEL.run_max) - 0.01 and n < 60:
+		r.step(1, false)
+		n += 1
+	var m := 0
+	while r.vx > -float(Data.FEEL.run_max) + 0.01 and m < 60:
+		r.step(-1, false)
+		m += 1
+	print("起步到全速 %d 拍（%.3f 秒），反向到全速 %d 拍（%.3f 秒）" % [n, n / 60.0, m, m / 60.0])
+	for g in Data.GUNS:
+		var far := []
+		for press in [false, true]:
+			var q: Rules = air.call()
+			q.gun = g
+			for i in 40:
+				q.step(0, false)
+			var from := q.feet
+			for i in 30:
+				q.step(0, press)
+			far.append(q.feet - from)
+		print("%s 按住半秒：少掉 %d%%" % [Data.GUNS[g].name, roundi(100.0 - 100.0 * far[1] / far[0])])
+	for k in Rules.Beast.TELL:
+		print("怪獸 %s 預告 %d 拍 = %.2f 秒" % [k, Rules.Beast.TELL[k], Rules.Beast.TELL[k] / 60.0])
+	# 兩局之間，同一區第一關出現的手排段落重複多少
+	var sets := []
+	for i in 40:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = i
+		var used := {}
+		var seen := []
+		var fresh := 0
+		for k in 9:                 # 一關大約 9 段
+			var before := seen.size()
+			Rules.Levels.pick(rng, 0, 0, seen)
+			if seen.size() > before:
+				used[seen[-1]] = true
+			else:
+				fresh += 1
+		sets.append([used, fresh])
+	var same := 0.0
+	for i in 39:
+		var hit := 0
+		for k in sets[i + 1][0]:
+			if sets[i][0].has(k):
+				hit += 1
+		same += hit / 9.0
+	print("相鄰兩局第一關的段落重複 %d%%" % roundi(100.0 * same / 39.0))
 
 
 ## 只打首領。打法：左 右（貼牆不開槍）、射（站中間一直射）、按（貼左牆一直射）、或四種手感

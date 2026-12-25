@@ -100,7 +100,12 @@ def save(name, x, peak):
     x = x / (np.abs(x).max() + 1e-9) * peak
     k = min(len(x), 32)
     x[:k] *= np.linspace(0, 1, k)
-    sf.write(OUT / f"{name}.ogg", x.astype(np.float32), SR, format="OGG", subtype="VORBIS")
+    for _ in range(4):          # 壓縮後的峰值會再高一點，太高就調小重存
+        sf.write(OUT / f"{name}.ogg", x.astype(np.float32), SR, format="OGG", subtype="VORBIS")
+        top = np.abs(sf.read(OUT / f"{name}.ogg")[0]).max()
+        if top <= .92:
+            break
+        x *= .88 / top
 
 
 # ---------- 音樂 ----------

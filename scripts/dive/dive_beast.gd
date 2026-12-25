@@ -8,7 +8,7 @@ const Cause := Data.Cause
 
 enum Mode { SLEEP, CHASE, TELL, LUNGE, BACK, TONGUE, SPIT, INHALE, STUN, WAKE, BLOCKED, DIVE, AWAY, BITE }
 
-const TELL := {"lunge": 48, "tongue": 54, "spit": 50, "inhale": 34}      # 預告幾拍
+const TELL := {"lunge": 48, "tongue": 54, "spit": 50, "inhale": 40}      # 預告幾拍
 const LOCK := 16                # 舌頭最後幾拍鎖定不動
 const LUNGE_SPEED := 17.0
 const LUNGE_FAR := 340.0

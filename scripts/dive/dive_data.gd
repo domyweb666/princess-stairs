@@ -17,7 +17,7 @@ const FEEL := {
 	"gravity": 0.56, "fall_max": 13.5,
 	"run_max": 7.6, "run_acc": 1.5, "run_stop": 1.2, "turn": 2.6,
 	"jump": 11.6, "stomp": 9.2, "spring": 14.0,
-	"hp": 4, "hp_cap": 7, "safe": 84, "ammo": 8, "ammo_cap": 22,
+	"hp": 4, "hp_cap": 6, "safe": 75, "ammo": 8, "ammo_cap": 22,
 	"hero_line": 480.0,
 }
 const COMBO := [5, 12, 25]      # 空中連續打倒幾隻，子彈變強；落地結帳
@@ -110,13 +110,13 @@ const AREAS := ["城堡塔樓", "鐘樓機房", "熔岩深處"]
 const STAGES := [
 	{"area": 0, "floors": 14, "speed": 2.00, "tier": 0, "moves": []},
 	{"area": 0, "floors": 18, "speed": 2.25, "tier": 1, "moves": ["lunge"]},
-	{"area": 0, "floors": 22, "speed": 2.70, "tier": 2, "moves": ["lunge", "tongue"]},
-	{"area": 1, "floors": 24, "speed": 3.00, "tier": 0, "moves": ["lunge", "spit"]},
-	{"area": 1, "floors": 26, "speed": 3.30, "tier": 1, "moves": ["lunge", "tongue", "spit"]},
-	{"area": 1, "floors": 28, "speed": 3.60, "tier": 2, "moves": ["lunge", "tongue", "spit"]},
-	{"area": 2, "floors": 28, "speed": 3.80, "tier": 0, "moves": ["lunge", "tongue", "inhale"]},
-	{"area": 2, "floors": 30, "speed": 4.15, "tier": 1, "moves": ["lunge", "tongue", "spit", "inhale"]},
-	{"area": 2, "floors": 32, "speed": 4.50, "tier": 2, "moves": ["lunge", "tongue", "spit", "inhale"]},
+	{"area": 0, "floors": 20, "speed": 2.55, "tier": 2, "moves": ["lunge", "tongue"]},
+	{"area": 1, "floors": 24, "speed": 3.10, "tier": 0, "moves": ["lunge", "spit"]},
+	{"area": 1, "floors": 26, "speed": 3.50, "tier": 1, "moves": ["lunge", "tongue", "spit"]},
+	{"area": 1, "floors": 28, "speed": 3.90, "tier": 2, "moves": ["lunge", "tongue", "spit"]},
+	{"area": 2, "floors": 28, "speed": 4.25, "tier": 0, "moves": ["lunge", "tongue", "inhale"]},
+	{"area": 2, "floors": 30, "speed": 4.70, "tier": 1, "moves": ["lunge", "tongue", "spit", "inhale"]},
+	{"area": 2, "floors": 32, "speed": 5.10, "tier": 2, "moves": ["lunge", "tongue", "spit", "inhale"]},
 ]
 const PER_AREA := 3
 
