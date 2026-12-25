@@ -566,7 +566,7 @@ func _fire(cost: int) -> void:
 			b.pierce = true
 		"flame":
 			for i in 2:
-				var b := _shoot("flame", x + rng.randf_range(-12.0, 12.0), muzzle, PI / 2.0 + rng.randf_range(-0.22, 0.22), d, 11 + tr * 2)
+				var b := _shoot("flame", x + rng.randf_range(-12.0, 12.0), muzzle, PI / 2.0 + rng.randf_range(-0.22, 0.22), d, 15 + tr * 2)
 				b.vx *= 0.75
 				b.vy *= 0.75
 				b.pierce = true

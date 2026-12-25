@@ -55,7 +55,7 @@ const GUNS := {
 	"burst": {"name": "連發傘", "say": ["一按三連發", "用 2 發"], "cost": 2, "every": 15, "recoil": 0.2},
 	"swing": {"name": "甩傘", "say": ["往你移動的", "方向斜射"], "cost": 1, "every": 5, "recoil": 2.2},
 	"bomb": {"name": "炸彈傘", "say": ["碰到就炸一圈", "用 3 發"], "cost": 3, "every": 18, "recoil": -4.2},
-	"boom": {"name": "迴旋傘", "say": ["會飛回來", "打得到上面"], "cost": 2, "every": 15, "recoil": 0.0},
+	"boom": {"name": "迴旋傘", "say": ["會飛回來", "打得到上面"], "cost": 3, "every": 17, "recoil": 0.0},
 	"flame": {"name": "火焰傘", "say": ["短短的火", "幾乎停在空中"], "cost": 1, "every": 5, "recoil": 0.4},
 }
 
