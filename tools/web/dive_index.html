@@ -14,11 +14,13 @@ canvas{display:block;outline:none;touch-action:none}
 #wait p{margin:0;max-width:22em;color:#94b0c2}
 #bar{width:min(280px,70vw);height:12px;background:#333c57}
 #fill{height:100%;width:0;background:#ffcd75}
-#wait[hidden]{display:none}
+#wait[hidden],#turn[hidden]{display:none}
+#turn{position:fixed;inset:0;background:#03050c;display:flex;justify-content:center;align-items:center;font-size:20px}
 </style>
 </head>
 <body>
 <div id="stage"><canvas id="canvas" tabindex="0"></canvas></div>
+<div id="turn" hidden>把手機轉直的來玩</div>
 <div id="wait">
 <img id="logo" alt="公主下樓梯" width="192" height="73" src="data:image/png;base64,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">
 <div id="bar"><div id="fill"></div></div>
@@ -37,6 +39,12 @@ canvas{display:block;outline:none;touch-action:none}
     store: s => { memory = s; try { localStorage.setItem(KEY, s); } catch (e) {} }
   };
   addEventListener('touchstart', () => { window.diveHost.touch = true; }, {capture: true, passive: true});
+  // 切走、鎖螢幕、橫著拿：馬上通知遊戲暫停並存檔（網頁一旦藏起來，遊戲自己的下一格不會再跑）
+  const away = () => { try { if (window.diveHost.away) window.diveHost.away(); } catch (e) {} };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
+  addEventListener('pagehide', away);
+  addEventListener('blur', away);
+  window.diveHost.sideways = away;
   // iPhone 要手指放開的那一刻才准出聲，切出去再回來也常常停住，所以每次碰到都叫醒一次
   const Real = window.AudioContext || window.webkitAudioContext, made = [];
   if (Real) {
@@ -58,7 +66,11 @@ canvas{display:block;outline:none;touch-action:none}
   const canvas = document.getElementById('canvas'), wait = document.getElementById('wait');
   const note = document.getElementById('note'), fill = document.getElementById('fill');
   // 手機鋪滿，電腦維持直式比例
+  const turn = document.getElementById('turn');
   const fit = () => {
+    const flat = window.diveHost.touch && innerWidth > innerHeight && innerHeight < 500;
+    if (flat && turn.hidden) window.diveHost.sideways();
+    turn.hidden = !flat;
     const h = innerHeight, w = innerWidth / h > 0.62 ? Math.round(h * 0.5625) : innerWidth;
     const d = Math.min(devicePixelRatio || 1, 3);       // 跟手機螢幕一樣細，像素格才會整齊
     canvas.style.width = w + 'px';

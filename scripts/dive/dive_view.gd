@@ -47,6 +47,7 @@ var t := 0.0
 var area_now := -1
 var scroll := 0.0               # 背景往上捲多少；首領戰時自己一直捲
 var js: JavaScriptObject = null
+var _away_cb: JavaScriptObject = null   # 要留著，不然會被回收
 
 # 操作
 var steer := {}
@@ -113,6 +114,9 @@ func _ready() -> void:
 	if OS.has_feature("web"):       # 專案開了滑鼠模擬觸控，Godot 會一直說有觸控，要問瀏覽器
 		js = JavaScriptBridge.get_interface("diveHost")
 		touch = js != null and bool(js.touch)
+		if js != null:
+			_away_cb = JavaScriptBridge.create_callback(func(_a): _away())
+			js.away = _away_cb
 	else:
 		touch = OS.has_feature("mobile")
 	touch = touch or auto.has("touch")
@@ -136,7 +140,7 @@ func _ready() -> void:
 
 ## 開新的一局。go 直接開始，不經過標題
 func new_run(go := true) -> void:
-	var o := {"first": save.runs == 0, "outfit": save.worn, "hard": save.hard if save.wins > 0 else 0, "guns": save.guns(), "relics": save.relics()}
+	var o := {"first": save.best < 8, "outfit": save.worn, "hard": save.hard if save.wins > 0 else 0, "guns": save.guns(), "relics": save.relics()}
 	if auto.has("all"):
 		o.guns = Data.GUNS.keys()
 		o.relics = Data.RELICS.keys()
@@ -149,6 +153,7 @@ func new_run(go := true) -> void:
 		rules.gun = auto.gun
 	if auto.has("stage"):
 		_jump_to(int(auto.stage), auto.get("boss", "") == "1")
+	Art.skin = ["", "1", "2"][rules.area()]
 	screen = Screen.RUN if go else Screen.TITLE
 	paused = false
 	acc = 0.0
@@ -193,6 +198,8 @@ func _jump_to(n: int, to_boss: bool) -> void:
 		rules.grounded = false
 		rules.boss_wait = true
 		rules.start_boss()
+		if auto.has("weak"):
+			rules.boss.hp = 4.0
 
 
 func _layout() -> void:
@@ -356,12 +363,17 @@ func _input(event: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
-		steer.clear()
-		firing.clear()
-		if screen == Screen.RUN and rules != null and rules.phase in [Phase.PLAY, Phase.CARDS] and bot == null:
-			save.keep(rules)
-			if rules.phase == Phase.PLAY:
-				set_paused(true)
+		_away()
+
+
+## 切到別的畫面：放開所有按鍵、暫停、先存檔
+func _away() -> void:
+	steer.clear()
+	firing.clear()
+	if screen == Screen.RUN and rules != null and rules.phase in [Phase.PLAY, Phase.CARDS] and bot == null:
+		save.keep(rules)
+		if rules.phase == Phase.PLAY:
+			set_paused(true)
 
 
 func set_paused(on: bool) -> void:
@@ -1307,6 +1319,18 @@ func _draw_walls() -> void:
 func _draw_ending() -> void:
 	var foot := at(Vector2(Rules.WIDTH / 2.0, rules.cam + 760.0))
 	var g := Vector2(0, foot.y)
+	# 出了塔底，外面是晚上的草地
+	Art.box(self, Rect2(WALL, top, W - WALL * 2, H - band - top), Color("29366f"))
+	for i in 40:
+		var star := Vector2(WALL + fmod(i * 157.0 + 30.0, W - WALL * 2), top + fmod(i * 83.0, foot.y - top - 60.0))
+		Art.dot(self, star, 6.0 if i % 5 else 9.0, Art.C_TEXT if int(t * 1.5 + i) % 6 else Art.C_ITEM)
+	Art.puff(self, Vector2(W - 150.0, top + 150.0), 54.0, 0.0)
+	for i in 3:                 # 遠遠的山
+		for j in 24:
+			var half := j * 12.0
+			Art.box(self, Rect2(Art.snap(maxf(WALL, 120.0 + i * 250.0 - half)), Art.snap(foot.y - 170.0 + i % 2 * 40.0 + j * 9.0), minf(half * 2.0, W - WALL - maxf(WALL, 120.0 + i * 250.0 - half)), 9), Color("1a1c2c"))
+	Art.box(self, Rect2(WALL, foot.y + 6.0, W - WALL * 2, H - band - foot.y), Art.C_BG)
+	Art.skin = ""
 	for c in 14:
 		Art.tile(self, area_now, T.STONE, Vector2(WALL + c * 48.0, Art.snap(g.y)), t, c == 0, c == 13, c)
 	var drop := maxf(0.0, 1.0 - win_t / 0.7)
@@ -1320,7 +1344,7 @@ func _draw_ending() -> void:
 		if win_t * 300.0 > i * 60.0:
 			Art.gem(self, Vector2(WALL + fmod(i * 131.0, Rules.WIDTH), top + y), t, i)
 	if win_t > 1.7:
-		outlined("牠只是肚子餓。", Vector2(W / 2.0, foot.y - 330.0), Art.C_TEXT, 72)
+		outlined("牠只是肚子餓", Vector2(W / 2.0, foot.y - 330.0), Art.C_TEXT, 72)
 	if win_t > 3.0:
 		outlined("公主回到地面了", Vector2(W / 2.0, foot.y - 270.0), Art.C_GOLD)
 
@@ -1345,7 +1369,13 @@ func _bot_goal() -> Array:
 func _capture() -> void:
 	frame += 1
 	var every := int(auto.get("every", "6"))
-	if frame % every == 0 and frame >= int(auto.get("from", "0")):
+	var seen := true
+	match auto.get("only", ""):     # 只拍某一種動作
+		"bite": seen = rules.beast.mode == rules.beast.Mode.BITE
+		"claw": seen = rules.boss != null and not rules.boss.claw.is_empty()
+		"win": seen = rules.phase == Phase.WIN
+		"dying": seen = rules.boss != null and rules.boss.mode == rules.boss.Mode.DYING
+	if frame % every == 0 and seen and frame >= int(auto.get("from", "0")):
 		var n := frame / every
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("%s/%05d.png" % [auto.shots, n])

@@ -242,6 +242,8 @@ func _helpers(r) -> void:
 		r._spawn(F.BALLOON, Vector2(r.rng.randf_range(90.0, Data.WIDTH - 90.0), y - 10.0))
 	if age % (300 - area * 30) == 150 and r.foes.size() < 6:
 		for s in [40.0, Data.WIDTH - 40.0]:
+			if r.foes.any(func(o): return absf(o.x - s) < 70.0):
+				continue
 			var f = r._spawn(F.JELLY if area < 2 or r.rng.randf() < 0.6 else F.BAT, Vector2(s, r.rng.randf_range(r.cam + 430.0, y - 260.0)))
 			f.dir = 1 if s < 100.0 else -1
 
