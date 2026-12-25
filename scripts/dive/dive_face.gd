@@ -45,11 +45,12 @@ static func chase(v) -> void:
 			maw = 20.0
 		b.Mode.INHALE:
 			maw = 30.0 + sin(v.t * 30.0) * 2.0
-	if b.grazing and b.mode == b.Mode.CHASE:      # 快咬到了：嘴張大
-		maw = 24.0
+	if b.active() and b.stun <= 0 and r.gap() < 190.0 and b.mode != b.Mode.TONGUE:      # 快咬到了：嘴張大、發抖
+		maw = maxf(maw, lerpf(34.0, 12.0, clampf((r.gap() - 60.0) / 130.0, 0.0, 1.0)))
+		jit = 1.0 if int(v.t * 30.0) % 2 else -1.0
 	if v.shut_t > 0.0:          # 咬空，牙齒喀一聲合上
 		maw = 0.0
-	if b.chew > 0 and not b.grazing and v.shut_t <= 0.0:
+	if b.chew > 0 and r.gap() >= 190.0 and v.shut_t <= 0.0:
 		maw = 4.0 + absf(sin(b.chew * 0.5)) * 9.0
 	if b.stun > 0:
 		maw = 12.0

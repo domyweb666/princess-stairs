@@ -35,7 +35,7 @@ const BOOST := 34               # 驚險逃掉之後，衝刺幾拍
 const BOOST_ADD := 4.0
 
 ## 打擊停頓幾秒。只有一下，不能把速度吃掉
-const STOP := {"stomp": 0.028, "kill": 0.012, "hit": 0.0, "blast": 0.03, "pay": 0.03, "balloon": 0.0, "pound": 0.016, "close": 0.05, "rush": 0.09, "crash": 0.06, "hurt": 0.11, "swallow": 0.1, "gate": 0.04}
+const STOP := {"stomp": 0.028, "kill": 0.012, "hit": 0.0, "blast": 0.03, "pay": 0.03, "balloon": 0.0, "pound": 0.016, "close": 0.1, "rush": 0.09, "crash": 0.06, "hurt": 0.11, "bite": 0.15, "swallow": 0.1, "gate": 0.04}
 
 # ---------- 怪 ----------
 ## hp、碰到會痛的半寬半高（比圖小）、踩得到的半寬、圖的一半寬（檢查用）、寶石
@@ -148,11 +148,11 @@ const ROUTES := {
 
 ## 商店賣的
 const GOODS := {
-	"heal": {"name": "補 1 血", "icon": "heart", "price": 32},
-	"apple": {"name": "補 3 血", "icon": "i_apple", "price": 75},
-	"ammo": {"name": "子彈上限 +2", "icon": "i_ammo2", "price": 36},
-	"heart": {"name": "血量上限 +1", "icon": "i_bigheart", "price": 95},
-	"relic": {"name": "", "icon": "", "price": 60},
+	"heal": {"name": "補 1 血", "icon": "heart", "price": 24},
+	"apple": {"name": "補 3 血", "icon": "i_apple", "price": 56},
+	"ammo": {"name": "子彈上限 +2", "icon": "i_ammo2", "price": 30},
+	"heart": {"name": "血量上限 +1", "icon": "i_bigheart", "price": 75},
+	"relic": {"name": "", "icon": "", "price": 48},
 	"gun": {"name": "", "icon": "", "price": 0},
 	"gems": {"name": "寶石", "icon": "chest", "price": 0},
 }

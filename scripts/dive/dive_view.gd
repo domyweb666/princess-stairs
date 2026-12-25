@@ -85,12 +85,15 @@ var bubble_t := 0.0
 var quiet := 0.0                # 剛進側洞、剛過關時音樂轉小
 # 速度感
 var wind := 0.0                 # 速度線往上跑了多遠
+var red_t := 0.0                # 受傷，整個畫面的邊閃紅幾秒
 var haste := 0.0                # 0 慢 到 1 流星那麼快，畫面和風聲都看它
+var told := 0                   # 這一局教過幾次「別煞車」
 var close_at := -99             # 上次驚險是第幾拍
 var shut_t := 0.0               # 牠咬空，嘴合上還有幾秒
+var shout := {}                 # 頭上的大字，一次只有一句：受傷 > 驚險 > 流星 > 升檔
 var glow_t := 0.0               # 驚險、變流星那一下，兩邊牆亮幾秒
 var glow_c := Color.WHITE
-const LINES := [Color("333c57"), Color("566c86"), Color("41a6f6"), Color("ffcd75")]     # 速度線的顏色，一檔一種
+const LINES := [Color("333c57"), Color("94b0c2"), Color("41a6f6"), Color("ffcd75")]     # 速度線的顏色，一檔一種
 
 var dead_t := 0.0
 var dead_y := 0.0
@@ -165,6 +168,8 @@ func new_run(go := true) -> void:
 		rules.gun = auto.gun
 	if auto.has("stage"):
 		_jump_to(int(auto.stage), auto.get("boss", "") == "1")
+	elif js != null and bool(js.debug) and int(js.start) > 0:      # 網頁測試用：?debug&start=9 從第 9 關開始
+		_jump_to(int(js.start) - 1, false)
 	Art.skin = ["", "1", "2"][rules.area()]
 	screen = Screen.RUN if go else Screen.TITLE
 	paused = false
@@ -184,8 +189,11 @@ func new_run(go := true) -> void:
 	area_now = rules.area()
 	Art.skin = ["", "1", "2"][area_now]
 	haste = 0.0
+	told = 0
 	glow_t = 0.0
 	shut_t = 0.0
+	red_t = 0.0
+	shout = {}
 	close_at = -99
 	steer.clear()
 	firing.clear()
@@ -572,8 +580,7 @@ func _effects() -> void:
 				close_at = rules.tick
 				rings.append({"p": p + Vector2(0, -30), "r": 210.0, "t": 0.0})
 				_burst(p + Vector2(0, -50), Art.C_GEM, 22, 820, 3)
-				if rules.rush < Data.RUSH - 2:
-					pop("驚險！", p + Vector2(0, -190), Art.C_GEM, 72)
+				call_out("驚險！", Art.C_GEM, 3, 0.45)
 				shake(0.75)
 				_halt("close")
 				sound.play("close")
@@ -583,7 +590,7 @@ func _effects() -> void:
 				rings.append({"p": p, "r": 330.0, "t": 0.0})
 				rings.append({"p": p, "r": 190.0, "t": -0.06})
 				_burst(p, Art.C_GOLD, 34, 1000, 3)
-				pop("流星！", p + Vector2(0, -200), Art.C_GOLD, 72)
+				call_out("流星！", Art.C_GOLD, 2, 0.6)
 				shake(1.0)
 				_halt("rush")
 				sound.play("rush")
@@ -644,7 +651,8 @@ func _effects() -> void:
 				_burst(p + Vector2(0, -50), Art.C_GOLD, 4, 240)
 				sound.play("graze")
 			"heal":
-				pop("+%d 血" % e.n, p + Vector2(0, -110), Art.C_GOLD)
+				if not rules.events.any(func(q): return q.id == "pay"):
+					pop("+%d 血" % e.n, p + Vector2(0, -110), Art.C_GOLD)
 				_burst(p + Vector2(0, -24), Art.C_HURT, 14, 420)
 				heart_t = 0.0
 				sound.play("heal")
@@ -655,11 +663,8 @@ func _effects() -> void:
 				pop("子彈上限 +%d" % e.n, p + Vector2(0, 90), Art.C_GOLD)
 				sound.play("heal")
 			"pay":
-				if rules.beast.y > rules.cam + 30.0:     # 牙齒在畫面上：寫小字在她頭上，不擋下面
-					if e.tier > 0:
-						pop("%d 連擊！ +%d" % [e.n, e.gems], p + Vector2(0, -130), Art.C_GOLD)
-				else:
-					pay_t = 0.0
+				if e.tier > 0 or rules.beast.y <= rules.cam + 30.0:
+					pay_t = 0.0         # 牙齒在畫面上就寫在牠臉上，不擋她和下面
 					pay = e
 				if e.tier > 0:
 					rings.append({"p": p, "r": 90.0 + e.tier * 50.0, "t": 0.0})
@@ -672,12 +677,14 @@ func _effects() -> void:
 				shake(0.95)
 				heart_t = 1.2
 				_burst(p + Vector2(0, -24), Art.C_HURT, 24, 640)
+				pops.clear()
 				if rules.hp > 0:
-					pop("最後一格血！" if rules.hp == 1 else "-1 血", p + Vector2(130.0 if p.x < W / 2.0 else -130.0, -30.0), Art.C_TEXT)
+					call_out("最後一格血！" if rules.hp == 1 else ("被咬了！" if e.cause == Rules.Cause.BITE else "-1 血"), Art.C_TEXT, 4, 0.7)
+				red_t = 0.34 if e.cause == Rules.Cause.BITE else 0.16
 				if e.cause == Rules.Cause.BITE:
 					_bite_bits()
 					sound.play("bite")
-				_halt("hurt")
+				_halt("bite" if e.cause == Rules.Cause.BITE else "hurt")
 				sound.play("hurt")
 			"dead":
 				dead_y = 0.0
@@ -732,9 +739,11 @@ func _effects() -> void:
 				_bite_bits()
 				sound.play("roar")
 			"tell":
-				if e.move == "lunge" and save.runs < 3 and rules.stage < 2:
-					_say("牠要衝了！", "別煞車，往下掉")
+				if e.move == "lunge" and save.runs < 3 and told < 2:
+					told += 1
+					_say("牠要衝了！別煞車", "")
 					banner_low = true
+					banner_t = 0.75
 				sound.play("tell_" + e.move)
 			"lunge":
 				shake(0.7)
@@ -872,6 +881,13 @@ func _effects() -> void:
 				sound.music("win")
 
 
+## 大字。同時只有一句，重要的蓋掉不重要的
+func call_out(s: String, c: Color, rank: int, long := 0.5) -> void:
+	if not shout.is_empty() and shout.t < shout.long and shout.rank > rank:
+		return
+	shout = {"s": s, "c": c, "rank": rank, "t": 0.0, "long": long}
+
+
 ## 兩邊的牆亮一下
 func _light(long: float, c: Color) -> void:
 	glow_t = long
@@ -881,9 +897,11 @@ func _light(long: float, c: Color) -> void:
 func _combo(e: Dictionary, p: Vector2) -> void:
 	combo_pop = 1.0
 	if e.up and e.tier < 3:
-		var words := ["", "加速！", "再加速！", ""]
-		if words[e.tier] != "":     # 寫在她頭上，不管是在哪裡打倒的
-			pop(words[e.tier], Vector2(rules.x, rules.feet - 190.0), Art.C_GOLD)
+		call_out("加速！" if e.tier == 1 else "再加速！", Art.C_TEXT if e.tier == 1 else Art.C_ITEM, 1, 0.4)
+		if e.tier == 2:
+			rings.append({"p": Vector2(rules.x, rules.feet - 24.0), "r": 260.0, "t": 0.0})
+			_light(0.2, Art.C_ITEM)
+			shake(0.6)
 		rings.append({"p": p, "r": 120.0 + e.tier * 30.0, "t": 0.0})
 		sound.play("tier", e.tier)
 
@@ -906,7 +924,8 @@ func _killed(e: Dictionary, p: Vector2) -> void:
 		sound.play("stomp", e.combo)
 	else:
 		shake(0.32)
-		_halt("kill")
+		if e.tier < 2:          # 連起來以後不停，一路打下去
+			_halt("kill")
 		sound.play("kill", e.combo)
 	_combo(e, p)
 
@@ -942,8 +961,8 @@ func _bit(p: Vector2, v: Vector2, c: Color, n: int, life: float) -> void:
 
 
 func _burst(p: Vector2, c: Color, n: int, v: float, size := 2) -> void:
-	for i in n:
-		_bit(p, Vector2.from_angle(randf() * TAU) * v * randf_range(0.35, 1.0), c, size - i % 2 if size > 1 else 1, 0.42)
+	for i in ceili(n * 0.55):       # 少一點、快點消失：掉得快，碎屑會蓋住下面的東西
+		_bit(p, Vector2.from_angle(randf() * TAU) * v * randf_range(0.35, 1.0), c, size - i % 2 if size > 1 else 1, 0.28)
 
 
 func _dust(p: Vector2, n: int) -> void:
@@ -971,6 +990,9 @@ func _decay(delta: float) -> void:
 	bubble_t = maxf(0.0, bubble_t - delta)
 	shut_t = maxf(0.0, shut_t - delta)
 	glow_t = maxf(0.0, glow_t - delta)
+	red_t = maxf(0.0, red_t - delta)
+	if not shout.is_empty():
+		shout.t += delta
 	pay_t += delta
 
 
@@ -1006,7 +1028,7 @@ func _animate(delta: float) -> void:
 	trail.push_front(Vector2(rules.x, rules.feet))
 	if trail.size() > 12:
 		trail.pop_back()
-	var v := 13.0 if rules.boss != null else maxf(rules.moved, 0.0)
+	var v := 17.0 if rules.boss != null else maxf(rules.moved, 0.0)
 	if rules.frozen or rules.resting:
 		v = 0.0
 	haste = lerpf(haste, clampf((v - 5.0) / 15.0, 0.0, 1.0), minf(1.0, delta * 9.0))
@@ -1074,12 +1096,21 @@ func _draw() -> void:
 		Face.chase(self)
 	for b in bits:
 		Art.dot(self, at(b.p), b.r, b.c)
+	if screen == Screen.RUN:
+		_draw_reds()
 	if rules.phase == Phase.WIN:
 		_draw_ending()
 		return
 	_draw_walls()
 	if screen == Screen.RUN:
 		_draw_rush_edges()
+	if red_t > 0.0 and int(red_t * 20.0) % 2 == 0:
+		var fat := 27.0
+		for box in [Rect2(0, top, W, fat), Rect2(0, H - band - fat, W, fat), Rect2(0, top, fat, H - band - top), Rect2(W - fat, top, fat, H - band - top)]:
+			Art.box(self, box, Art.C_HURT)
+	if not shout.is_empty() and shout.t < shout.long and screen == Screen.RUN and rules.phase == Phase.PLAY:
+		var hop := Art.snap(18.0 * maxf(0.0, 1.0 - shout.t / 0.08))
+		outlined(shout.s, at(Vector2(rules.x, rules.feet)) + Vector2(0, -186.0 - hop), shout.c, 72)
 	for q in pops:
 		outlined(q.s, Vector2(WALL + q.p.x, top + q.p.y - 90.0 * q.t), q.c, q.px)
 
@@ -1320,6 +1351,23 @@ func _draw_foes() -> void:
 		Art.stand(self, id, at(q.p) + Vector2(0, 18))
 
 
+## 不能踩的最後再畫一次，外面一圈亮邊：爆炸和碎屑蓋不住，一眼看得出哪個會傷人
+func _draw_reds() -> void:
+	for f: Rules.Foe in rules.foes:
+		if not f.kind in Data.RED or f.y < rules.cam - 40.0 or f.y > low() + 60.0 or f.kind == F.EMBER and f.mode < 2:
+			continue
+		var p := at(Vector2(f.x, f.y))
+		var tt := (0.0 if rules.frozen else t) + f.ox * 0.01
+		var id: String = {F.GHOST: "ghost_%d" % (int(tt * 6.0) % 2), F.BALL: "ball_%d" % (int(tt * 7.0) % 2), F.GEAR: "gear_%d" % (int(tt * 9.0) % 2), F.EMBER: "ember_%d" % (int(tt * 10.0) % 2)}[f.kind]
+		var white := rules.tick - f.hit_t < 4
+		for d in [Vector2(PX, 0), Vector2(-PX, 0), Vector2(0, PX), Vector2(0, -PX)]:
+			Art.mid(self, "W" + id, p + d, false, PX, Color("f4f4f4"))
+		Art.mid(self, ("W" if white else "") + id, p)
+		if f.kind == F.GHOST and not white:
+			var look := Vector2(rules.x - f.x, rules.feet - f.y).normalized()
+			Art.dot(self, p + Vector2(0, 6) + look * 7.0, 12.0, Art.C_INK)
+
+
 ## 咕咕鳥的小門
 func _clock_door(p: Vector2, opened: bool) -> void:
 	Art.box(self, Rect2((p + Vector2(-24, -33)).snapped(Vector2(PX, PX)), Vector2(48, 60)), Art.C_MOB)
@@ -1399,6 +1447,11 @@ func _draw_hero() -> void:
 				_draw_shade(pose, at(trail[i]), flip, TRAIL[i / 3 - 1] if tr < 3 else [Art.C_GOLD, Art.C_MOB, Art.C_HURT][i / 3 - 1])
 	if rules.smash():
 		_draw_meteor(p)
+	elif tr == 2 and not rules.grounded and haste > 0.3 and not rules.frozen:   # 第二檔：身後拖兩條藍火
+		for i in 12:
+			var up := fposmod(int(t * 30.0) * 24.0 + i * 37.0, 190.0)
+			var s := -1.0 if i % 2 == 0 else 1.0
+			Art.box(self, Rect2(Art.snap(p.x + s * (30.0 - up * 0.1) - 4.5), Art.snap(p.y - 12.0 - up), 12.0 if up < 70.0 else 6.0, 30.0), Art.C_TEXT if up < 30.0 else (Art.C_GEM if up < 100.0 else Art.C_ITEM))
 	if rules.has(Data.R.DRONE):
 		Art.mid(self, "tiny_%d" % (int(t * 5.0) % 2), at(Vector2(rules.x - rules.face * 54.0, rules.feet - 54.0 + sin(t * 5.0) * 6.0)), flip)
 	var dry: bool = rules.ammo < Data.GUNS[rules.gun].cost
@@ -1433,7 +1486,9 @@ func _draw_hero() -> void:
 			var bar := (p + Vector2(-30, y + 6.0)).snapped(Vector2(PX, PX))
 			Art.box(self, Rect2(bar - Vector2(3, 3), Vector2(66, 12)), Art.C_BG)
 			Art.box(self, Rect2(bar, Vector2(60, 6)), Art.C_OFF)
-			Art.box(self, Rect2(bar, Vector2(Art.snap(60.0 * share), 6)), Art.C_GEM if tr < 3 else Art.C_GOLD)
+			Art.box(self, Rect2(bar, Vector2(Art.snap(60.0 * share), 6)), Art.C_GEM if tr < 2 else (Art.C_GOLD if tr == 3 or share < 0.8 or int(t * 10.0) % 2 else Art.C_TEXT))
+			if tr == 2:             # 金條滿了就是流星
+				Art.mid(self, "fireball_%d" % (int(t * 8.0) % 2), bar + Vector2(75, 3), false, PX)
 	if rules.graze > 0:
 		Art.box(self, Rect2((p + Vector2(-36, 9)).snapped(Vector2(PX, PX)), Vector2(72, 6)), Art.C_OFF)
 		Art.box(self, Rect2((p + Vector2(-36, 9)).snapped(Vector2(PX, PX)), Vector2(Art.snap(72.0 * rules.graze / 28.0), 6)), Art.C_GEM)
@@ -1557,10 +1612,10 @@ func _tell_host() -> void:
 
 
 func _bot_goal() -> Array:
-	if not bool(js.pilot) or rules.phase != Phase.PLAY:
+	if str(js.pilot) == "" or rules.phase != Phase.PLAY:
 		return [0, false]
 	if not has_meta("pilot") or get_meta("pilot").r != rules:
-		set_meta("pilot", Bot.new(rules, "一般", "air", 3))
+		set_meta("pilot", Bot.new(rules, "高手" if str(js.pilot) == "pro" else "一般", "air", 3))
 	return get_meta("pilot").act()
 
 

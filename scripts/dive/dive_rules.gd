@@ -331,6 +331,7 @@ func _grow() -> void:
 	while boss == null and not boss_wait and rest.is_empty() and next_row * CELL < feet + 2700.0:
 		var fl := (next_row * CELL - stage_y) / Data.FLOOR_PX
 		if fl >= stage_floors:
+			_add(Levels.FINISH, rng.randf() < 0.5)
 			_add_rest(false)
 			return
 		if not plan.is_empty() and fl >= plan[0][0]:
@@ -376,7 +377,7 @@ func _add_lane(from: int) -> void:
 		lane = clampf(lane + rng.randf_range(-1.3, 1.3), 1.0, COLS - 2.0)
 		var kind: int = pool[rng.randi_range(0, pool.size() - 1)] if stage > 0 else F.JELLY
 		var side := 2 if lane < COLS / 2.0 else -2
-		var many: int = ([0, 1, 1, 1, 1, 2, 3] if stage < 3 else [0, 0, 1, 1, 1, 1, 2])[rng.randi_range(0, 6)]
+		var many: int = ([0, 1, 1, 1, 1, 2, 3] if stage < 3 else [0, 0, 0, 0, 1, 1, 2])[rng.randi_range(0, 6)]
 		if stage >= 2 and rng.randf() < 0.05 + stage * 0.018:    # 越後面，線上越常卡一隻不能踩的
 			_lane_foe([F.BALL, F.BALL, F.GHOST][area()], row, int(lane) - side)
 		for n in many:
@@ -973,7 +974,7 @@ func _leave_ground() -> void:
 func _pay() -> void:
 	var n := combo
 	var tr := pay_tier()
-	combo = 0
+	combo = Data.COMBO[0] if n >= Data.COMBO[1] else 0      # 連得夠長，落地只降一檔，不會整個冷掉
 	rush = 0
 	rush_from = 0
 	rush_at = Data.COMBO[2]
@@ -1206,7 +1207,7 @@ func _touch(f: Foe) -> void:
 ## 踩到以後的速度。平常只頓一下，連擊越高越像一路踩下去；首領戰才會彈高
 func bounce() -> float:
 	if boss != null:
-		return -9.6 * (1.15 if opts.outfit == "frog" or has(R.HIGHB) else 1.0)
+		return -12.0 * (1.15 if opts.outfit == "frog" or has(R.HIGHB) else 1.0)
 	var v: float = Data.STOMP[tier()]
 	if has(R.HIGHB) and gap() > 260.0:
 		v = minf(v, -8.4)

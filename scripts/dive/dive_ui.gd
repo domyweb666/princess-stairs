@@ -328,9 +328,9 @@ func _hud() -> void:
 	if view.banner_t > 0.0 and r.phase == Phase.PLAY:
 		var big := 72
 		var by: float = view.top + 150.0 if r.boss == null else view.top + 220.0
-		if view.banner_low:
-			big = 36            # 牙齒在畫面上：寫小字，放在最底下，不擋落點
-			by = view.H - view.band - 150.0
+		if view.banner_low:     # 牙齒在畫面上：寫在牠臉上，不擋她，也不擋下面要來的東西
+			big = 36
+			by = _on_face()
 		if view.banner[2]:
 			var bar := Rect2(24.0, view.top + 51.0, W - 48.0, 102.0)
 			draw_rect(bar, C_BG)
@@ -352,8 +352,21 @@ func _boss_bar(r: Rules) -> void:
 	draw_rect(Rect2(bar.get_center().x - PX, bar.position.y, PX, bar.size.y), C_BG)
 
 
+## 牠臉上（牙齒上面）的那一行。牠還沒露臉就貼著最上面
+func _on_face() -> float:
+	return clampf(view.top + view.rules.beast.y - view.rules.cam - 126.0, view.top + 9.0, view.top + 330.0)
+
+
 func _payout() -> void:
 	var p: Dictionary = view.pay
+	if not view.rules.resting and view.rules.boss == null:       # 還在掉：一行小字就好
+		var one := "%d 連擊  +%d" % [p.n, p.gems]
+		if p.tier >= 2:
+			one += "  彈匣 +1"
+		if p.tier >= 3:
+			one += "  +1 血"
+		_text(one, W / 2, _on_face(), C_GOLD, 36, 0, true)
+		return
 	var y: float = view.top + 170.0
 	if p.tier > 0:
 		_text("%d 連擊！" % p.n, W / 2, y - (9.0 if view.pay_t < 0.08 else 0.0), C_TEXT, 72, 0, true)

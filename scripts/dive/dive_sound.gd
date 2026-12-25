@@ -144,8 +144,8 @@ func play(id: String, n := 0) -> void:
 	var p: AudioStreamPlayer = _sfx[id]
 	var pitch := 1.0
 	if id in ["stomp", "kill"]:
-		var k := mini(n, 24)
-		pitch = pow(2.0, (SCALE[k % 5] + 12 * (k / 5)) / 24.0)      # 半音程爬，連到二十隻高兩個八度的一半
+		var k := mini(n / 2, 14)
+		pitch = pow(2.0, (SCALE[k % 5] + 12 * (k / 5)) / 24.0)      # 每兩隻爬一格，連到二十八隻到頂，不會尖到刺耳
 	elif id.begins_with("shot"):
 		pitch = 1.0 + n * 0.07 + randf_range(-0.03, 0.03)
 	elif id in ["break", "hit", "land", "step", "coin", "eat"]:

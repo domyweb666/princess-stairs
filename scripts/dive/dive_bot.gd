@@ -172,7 +172,7 @@ func _imagine(at: float, press: bool, seen: Array) -> float:
 			teeth += 16.0 if heed and rush_now else r.speed_now() + maxf(0.0, y - r.HEAD - teeth - b.want(r)) * 0.07
 		if b.active() and y - 60.0 < teeth and r.safe < k:
 			return v - 330.0 * late
-		if heed and b.move == "tongue" and absf(x - b.aim) < 46.0 and (b.mode == b.Mode.TONGUE or k > 42 - b.t):
+		if heed and b.move == "tongue" and absf(x - b.aim) < 46.0 and (b.mode == b.Mode.TONGUE or k > 46 - b.t):
 			v -= 14.0
 		if heed:
 			for d in b.drops:
@@ -352,7 +352,7 @@ func _spar(at: float, press: bool, seen: Array) -> float:
 			if open and b.mouth(x):
 				return v - 300.0 * late
 			ammo = r.max_ammo
-			vy = -11.5
+			vy = -b.BOUNCE
 			if open and eyes[side]:
 				eyes[side] = false
 				v += 90.0

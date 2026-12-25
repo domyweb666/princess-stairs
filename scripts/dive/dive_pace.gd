@@ -22,6 +22,7 @@ func _init() -> void:
 	var consts: Dictionary = (Data as Script).get_script_constant_map()
 	if consts.has("STOP"):
 		stop = consts.STOP
+		consts_new = true
 	var by := {}
 	var first := []
 	var ends := []
@@ -73,6 +74,9 @@ static func mid(a: Array) -> float:
 	return a[a.size() / 2] if not a.is_empty() else -1.0
 
 
+static var consts_new := false
+
+
 static func one(skill: String, how: String, s: int, kv: Dictionary, stop: Dictionary) -> Dictionary:
 	var r := Rules.new(s, {"first": kv.has("first"), "outfit": "blue", "hard": 0})
 	var bot := Bot.new(r, skill, how, s + 1000)
@@ -95,7 +99,7 @@ static func one(skill: String, how: String, s: int, kv: Dictionary, stop: Dictio
 			var id: String = e.id
 			if id == "kill":
 				id = "stomp" if e.how == "stomp" else "kill"
-			if id == "pay" and e.tier == 0:
+			if id == "pay" and e.tier == 0 or id == "kill" and consts_new and e.tier >= 2:
 				continue
 			pause = maxf(pause, float(stop.get(id, 0.0)))
 		sec += 1.0 / 60.0 + pause

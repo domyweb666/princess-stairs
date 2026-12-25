@@ -9,10 +9,11 @@ const Cause := Data.Cause
 
 enum Mode { ENTER, SHUT, TELL, OPEN, DIZZY, DYING }
 
+const BOUNCE := 15.4           # 踩在臉上彈多高：重力變大以後，要彈得夠高才有空往嘴裡射
 const VIEW := 1000.0             # 臉離畫面上緣多遠
 const M0 := 168.0               # 嘴的左右邊界
 const M1 := 504.0
-const HP := [170, 460, 1300]
+const HP := [170, 400, 1050]
 const NAMES := ["吃塔怪", "吃鐘的吃塔怪", "吞火的吃塔怪"]
 
 var y := 0.0
@@ -248,7 +249,7 @@ func _heat(r) -> void:
 		return
 	if hot_t >= HOT_TELL and r.safe <= 0 and r.feet > y - 40.0 and (r.x < Data.WIDTH / 2.0) == (hot == 0):
 		r._hurt(Cause.HOT)
-		r.vy = -13.0
+		r.vy = -16.0
 
 
 ## 一直貼著同一面牆，牠就伸爪子過去掃
@@ -288,7 +289,7 @@ func _gears(r) -> void:
 			f.x = g[0]
 			f.y = y - 20.0
 			r._hurt(Cause.FOE, f)
-			r.vy = -13.0
+			r.vy = -16.0
 
 
 ## 氣球和小怪：空中的彈藥補給，也讓連擊接得下去
@@ -317,11 +318,11 @@ func _touch(r) -> void:
 		if r.safe <= 0:
 			r._hurt(Cause.BOSS)
 		if r.phase == r.Phase.PLAY:
-			r.vy = -17.0
+			r.vy = -19.0
 			r._refill()
 		return
 	r.feet = y
-	r.vy = -11.5
+	r.vy = -BOUNCE
 	r.jump_hold = r.held
 	r._refill()
 	r.stat.stomps += 1
@@ -340,7 +341,7 @@ func _touch(r) -> void:
 				_go(Mode.DIZZY)
 				r.events.append({"id": "boss_dizzy"})
 		else:                   # 踩在閉起來的眼睛上：被眼皮彈到對面去，不能一直躲在同一邊
-			r.vy = -15.5
+			r.vy = -18.0
 			r.vx = 11.0 if side == 0 else -11.0
 			r.shove = 20
 			r.events.append({"id": "boss_fling", "x": r.x, "y": y, "dir": 1 if side == 0 else -1})

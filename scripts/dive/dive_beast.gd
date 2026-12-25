@@ -9,16 +9,17 @@ const Cause := Data.Cause
 enum Mode { SLEEP, CHASE, TELL, LUNGE, BACK, TONGUE, SPIT, INHALE, STUN, WAKE, BLOCKED, DIVE, AWAY, BITE }
 
 ## 節奏是一波一波的：平常貼在後面（want），隔幾秒衝一次（lunge），衝完喘口氣離遠一點（relief），再貼回來。
-const TELL := {"lunge": 40, "tongue": 46, "spit": 44, "inhale": 38}      # 預告幾拍
-const LOCK := 16                # 舌頭最後幾拍鎖定不動
+const TELL := {"lunge": 40, "tongue": 50, "spit": 44, "inhale": 38}      # 預告幾拍
+const LOCK := 21                # 舌頭最後幾拍鎖定不動
 const LUNGE_LONG := 58          # 衝多久
 const LUNGE_BASE := [13.6, 14.6, 15.2]  # 每一區衝刺時當成公主掉多快。直直往下掉就剛好咬不到，煞車、站著就會被追上
 const LUNGE_AIM := 62.0         # 直直往下掉的話，衝到最後牙齒離頭頂多遠
 const EASE := [1.8, 2.3, 2.8]   # 每一區，最後那一小段一拍最多再逼近幾 px
+const STILL := [5.2, 6.0, 6.8]  # 她停著的時候一拍逼近幾 px：從張嘴到咬到大約半秒
 const RELIEF := 130             # 衝完喘幾拍
 const RELIEF_FAR := 170.0       # 喘的時候多離多遠
 const CLOSE := 118.0            # 牙齒離頭頂這麼近，再逃掉就算驚險
-const CLEAR := 185.0
+const CLEAR := 26.0             # 從最近的那一刻又拉開這麼多，就是逃掉了
 const FAR := 640.0              # 再怎麼快也不會離牠比這更遠
 const TONGUE_W := 25.0
 const BITE_HOLD := 9            # 咬住停幾拍
@@ -33,6 +34,7 @@ var burst := 0
 var relief := 0                 # 還要喘幾拍
 var pace := 0.0                 # 這一拍實際爬了多快，畫面用
 var grazing := false            # 正貼在她頭上，還沒逃掉也還沒咬到
+var graze_low := 0.0            # 這次最近到多近
 var graze_cool := 0
 var aim := 0.0
 var tongue := 0.0               # 舌頭伸多長
@@ -57,14 +59,14 @@ func active() -> bool:
 func mood() -> String:
 	if stun > 0:
 		return "dizzy"
+	if mode in [Mode.TELL, Mode.LUNGE, Mode.BITE] or grazing:       # 要咬人的時候不會喊痛
+		return "mad" if anger > 60.0 or mode == Mode.BITE else "angry"
 	if pain > 0:
 		return "hurt"
 	if mode == Mode.SLEEP:
 		return "calm"
 	if mode == Mode.WAKE:
 		return "wide"
-	if mode in [Mode.TELL, Mode.LUNGE, Mode.BITE]:
-		return "mad" if anger > 60.0 else "angry"
 	if anger > 66.0:
 		return "mad"
 	return "angry" if anger > 33.0 else "normal"
@@ -108,11 +110,18 @@ func _graze(r) -> void:
 		grazing = false
 		return
 	var g: float = r.gap()
-	if g < CLOSE and graze_cool <= 0 and not r.smash():
+	if g < CLOSE and graze_cool <= 0 and not grazing and not r.smash():
 		grazing = true
-	elif grazing and g > CLEAR:
+		graze_low = g
+	if not grazing:
+		return
+	graze_low = minf(graze_low, g)
+	if g > graze_low + CLEAR and not r.grounded:
 		grazing = false
-		graze_cool = 150
+		graze_cool = 170
+		relief = maxi(relief, 70)
+		if mode == Mode.LUNGE:
+			t = LUNGE_LONG
 		r.near_miss()
 
 
@@ -144,8 +153,8 @@ func _move(r) -> void:
 			if t <= BITE_HOLD:
 				y = bite_y
 			else:
-				y = lerpf(y, r.feet - r.HEAD - 430.0, 0.16)
-			if t > 34:
+				y = lerpf(y, r.feet - r.HEAD - (150.0 if t < 40 else 400.0), 0.2)     # 咬完還貼在後面嚼一下才退
+			if t > 58:
 				mode = Mode.CHASE
 				t = 0
 				relief = RELIEF
@@ -175,7 +184,7 @@ func _move(r) -> void:
 			if cool <= 0:
 				_pick(r)
 		Mode.TELL:
-			_follow(r, 0.35)
+			_follow(r, 0.8)
 			_tell(r)
 		Mode.LUNGE:
 			_charge(r)
@@ -210,9 +219,14 @@ func _follow(r, k := 1.0) -> void:
 	y = maxf(y + _ease(r, minf(v, 30.0), 170.0, EASE[r.area()]), r.feet - r.HEAD - FAR)
 
 
-## 快咬到的時候反而慢下來一點：讓她有機會擦著牙齒逃掉，不是一眨眼就被咬
+## 最後一小段：她還在往下掉，就慢慢逼近，讓她有機會擦著牙齒逃掉；她停住或煞太久，嘴就直接合上來，不會等她
 func _ease(r, v: float, near_by: float, most: float) -> float:
-	return minf(v, maxf(r.moved, 0.0) + most) if r.gap() < near_by else v
+	if r.gap() >= near_by:
+		return v
+	if r.fast < 4.5:
+		most = STILL[r.area()]
+		v = maxf(v, most)
+	return minf(v, maxf(r.moved, 0.0) + most)
 
 
 ## 衝刺：照「她直直往下掉」算好剛好擦過去的速度。打倒怪會把牠往回推
