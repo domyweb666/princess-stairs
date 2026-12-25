@@ -1,0 +1,289 @@
+extends RefCounted
+## 首領戰：吃塔怪掉到下面，臉朝上。y 是牠的臉，公主一直在空中。
+## 規則跟小怪一樣：閉嘴的時候整張臉都能踩（補滿子彈）；張嘴的時候中間不能碰，要往裡面射，兩邊的眼睛能踩而且最痛。
+## 兩隻眼睛都踩到，牠會暈一陣子。
+
+const Data := preload("res://scripts/dive/dive_data.gd")
+const F := Data.F
+const Cause := Data.Cause
+
+enum Mode { ENTER, SHUT, TELL, OPEN, DIZZY, DYING }
+
+const VIEW := 1000.0             # 臉離畫面上緣多遠
+const M0 := 168.0               # 嘴的左右邊界
+const M1 := 504.0
+const HP := [46, 78, 120]
+const NAMES := ["吃塔怪", "吃鐘的吃塔怪", "吞火的吃塔怪"]
+
+var y := 0.0
+var area := 0
+var hp := 0.0
+var max_hp := 0.0
+var mode: int = Mode.ENTER
+var t := 0
+var round_n := 0                # 第幾次張嘴
+var move := ""
+var eyes := [true, true]        # 這次張嘴，眼睛還沒被踩
+var hit_t := -99
+var stomp_t := -99
+var stomps := 0
+var suck := 0.0
+var aim := 0.0
+var tongue := 0.0
+var tongue_hit := false
+var pillars: Array = []         # 火柱：[x, 第幾拍噴]
+var gears: Array = []           # 第二區：閉嘴時在臉上滾的齒輪 [x, dir]
+var shots_left := 0
+var age := 0
+
+
+func begin(r) -> void:
+	area = r.area()
+	max_hp = HP[area] * (1.0 + int(r.opts.hard) * 0.12)
+	hp = max_hp
+	y = r.cam + VIEW + 420.0
+
+
+func angry() -> bool:
+	return hp < max_hp * 0.5
+
+
+func mouth(at: float) -> bool:
+	return at > M0 and at < M1
+
+
+func _go(m: int) -> void:
+	mode = m
+	t = 0
+
+
+func step(r) -> void:
+	t += 1
+	age += 1
+	match mode:
+		Mode.ENTER:
+			y -= 420.0 / 70.0
+			if t >= 70:
+				r.events.append({"id": "roar", "x": Data.WIDTH / 2.0, "y": y})
+				_go(Mode.SHUT)
+		Mode.SHUT:
+			if t == 1 and area == 1 and round_n > 0:
+				gears = [[40.0, 1]] if not angry() else [[40.0, 1], [Data.WIDTH - 40.0, -1]]
+			if t > (150 if not angry() else 110) or stomps >= 3 and t > 30:
+				_choose(r)
+		Mode.TELL:
+			if t >= 42:
+				_open(r)
+		Mode.OPEN:
+			_attack(r)
+			if t > (150 if move != "suck" else 190):
+				_close()
+		Mode.DIZZY:
+			suck = 0.0
+			if t > 150:
+				_close()
+		Mode.DYING:
+			if t % 9 == 0 and t < 130:
+				r.events.append({"id": "blast", "x": r.rng.randf_range(60.0, Data.WIDTH - 60.0), "y": y + r.rng.randf_range(0.0, 120.0), "r": 90.0})
+				r._spill(r.rng.randf_range(100.0, Data.WIDTH - 100.0), y - 20.0, 4)
+			if t > 100:
+				y += (t - 100) * 0.35
+			r.safe = maxi(r.safe, 2)
+			if t > 170:
+				r.end_boss()
+			return
+	_gears(r)
+	_pillars(r)
+	_helpers(r)
+	_touch(r)
+
+
+func _choose(r) -> void:
+	var pool: Array = [["fan", "tongue"], ["fan", "tongue", "cross"], ["fan", "pillar", "tongue", "suck"]][area]
+	pool = pool.filter(func(m): return m != move)
+	if round_n == 0:
+		pool = ["fan"]
+	move = pool[r.rng.randi_range(0, pool.size() - 1)]
+	aim = r.x
+	gears.clear()
+	stomps = 0
+	_go(Mode.TELL)
+	r.events.append({"id": "boss_tell", "move": move})
+
+
+func _open(r) -> void:
+	round_n += 1
+	eyes = [true, true]
+	tongue = 0.0
+	tongue_hit = false
+	shots_left = [2, 3, 3][area] + (1 if angry() else 0)
+	pillars.clear()
+	_go(Mode.OPEN)
+	r.events.append({"id": "boss_open"})
+
+
+func _close() -> void:
+	suck = 0.0
+	tongue = 0.0
+	stomps = 0
+	_go(Mode.SHUT)
+
+
+func _attack(r) -> void:
+	match move:
+		"fan":
+			if t % 44 == 16 and shots_left > 0:
+				shots_left -= 1
+				var n := 3 if area == 0 or not angry() else 5
+				var base := clampf((r.x - Data.WIDTH / 2.0) * 0.013, -3.0, 3.0)
+				for i in n:
+					r._bolt("rubble" if area < 2 else "fire", Data.WIDTH / 2.0, y - 6.0, base + (i - (n - 1) / 2.0) * (3.1 if n == 3 else 2.3), -13.6, 0.155)
+				r.events.append({"id": "spit", "x": Data.WIDTH / 2.0, "y": y})
+		"tongue":                    # 舌頭往上戳：先跟著、再鎖定、再出手
+			var c := t % 74
+			if c < 26:
+				aim = clampf(r.x, M0 + 20.0, M1 - 20.0)
+				tongue = 0.0
+				tongue_hit = false
+			elif c == 44:
+				r.events.append({"id": "lick", "x": aim, "y": y})
+			elif c > 44 and c <= 53:
+				tongue += 100.0
+			elif c > 62:
+				tongue = maxf(0.0, tongue - 90.0)
+			if tongue > 0.0 and not tongue_hit and absf(r.x - aim) < 34.0 and r.feet > y - tongue:
+				tongue_hit = true
+				if r.safe <= 0:
+					r._hurt(Cause.TONGUE)
+		"cross":                     # 兩邊牆上輪流射
+			if t % 40 == 20 and shots_left > 0:
+				shots_left -= 1
+				var left: bool = r.rng.randf() < 0.5
+				var h: float = clampf(r.feet - 20.0, r.cam + 240.0, y - 130.0)
+				r._bolt("orb", 6.0 if left else Data.WIDTH - 6.0, h, 5.2 if left else -5.2, 0.0, 0.0)
+				r._bolt("orb", 6.0 if not left else Data.WIDTH - 6.0, h - 190.0, -4.2 if left else 4.2, 0.0, 0.0)
+				r.events.append({"id": "cannon", "x": 10.0 if left else Data.WIDTH - 10.0, "y": h})
+		"pillar":
+			if t % 58 == 8 and shots_left > 0:
+				shots_left -= 1
+				pillars.append([clampf(r.x, 60.0, Data.WIDTH - 60.0), age + 46])
+				if angry():
+					pillars.append([Data.WIDTH - clampf(r.x, 60.0, Data.WIDTH - 60.0) if absf(r.x - Data.WIDTH / 2.0) > 110.0 else 80.0, age + 46])
+				r.events.append({"id": "smoke", "x": r.x, "y": y})
+		"suck":                      # 往嘴裡吸：要一直開槍撐住，也正好打得最痛
+			suck = clampf(suck + 0.03, 0.0, 1.0) if t < 150 else maxf(0.0, suck - 0.06)
+
+
+func _pillars(r) -> void:
+	for p in pillars:
+		var on: int = age - p[1]
+		if on == 0:
+			r.events.append({"id": "pillar", "x": p[0], "y": y})
+		if on >= 0 and on < 34 and absf(r.x - p[0]) < 34.0 and r.safe <= 0:
+			r._hurt(Cause.FLAME)
+	pillars = pillars.filter(func(p): return age - p[1] < 34)
+
+
+func _gears(r) -> void:
+	for g in gears:
+		g[0] += g[1] * 3.6
+		if g[0] < 34.0 or g[0] > Data.WIDTH - 34.0:
+			g[1] = -g[1]
+		if absf(r.x - g[0]) < 32.0 and r.feet > y - 44.0 and r.safe <= 0:
+			var f = r.Foe.new()
+			f.kind = F.GEAR
+			f.x = g[0]
+			f.y = y - 20.0
+			r._hurt(Cause.FOE, f)
+			r.vy = -13.0
+
+
+## 氣球和小怪：空中的彈藥補給，也讓連擊接得下去
+func _helpers(r) -> void:
+	if mode == Mode.ENTER:
+		return
+	if age % 210 == 60 and r.foes.size() < 6:
+		r._spawn(F.BALLOON, Vector2(r.rng.randf_range(90.0, Data.WIDTH - 90.0), y - 10.0))
+	if age % (300 - area * 30) == 150 and r.foes.size() < 6:
+		for s in [40.0, Data.WIDTH - 40.0]:
+			var f = r._spawn(F.JELLY if area < 2 or r.rng.randf() < 0.6 else F.BAT, Vector2(s, r.rng.randf_range(r.cam + 430.0, y - 260.0)))
+			f.dir = 1 if s < 100.0 else -1
+
+
+func _touch(r) -> void:
+	if r.feet < y or mode == Mode.ENTER and t < 40:
+		if r.feet > y and mode == Mode.ENTER:
+			r.feet = y
+			r.vy = -12.0
+		return
+	var open := mode == Mode.OPEN
+	if open and mouth(r.x):
+		r.feet = y
+		if r.safe <= 0:
+			r._hurt(Cause.BOSS)
+		if r.phase == r.Phase.PLAY:
+			r.vy = -17.0
+			r._refill()
+		return
+	r.feet = y
+	r.vy = -11.5
+	r.jump_hold = r.held
+	r._refill()
+	r.stat.stomps += 1
+	stomps += 1
+	stomp_t = r.tick
+	var side := 0 if r.x < Data.WIDTH / 2.0 else 1
+	if open:
+		if eyes[side]:
+			eyes[side] = false
+			_damage(r, 5.0 * r.power(), "eye")
+			r.events.append({"id": "eye", "x": 84.0 if side == 0 else Data.WIDTH - 84.0, "y": y})
+			_streak(r)
+			if not eyes[0] and not eyes[1] and mode == Mode.OPEN:
+				tongue = 0.0
+				pillars.clear()
+				_go(Mode.DIZZY)
+				r.events.append({"id": "boss_dizzy"})
+		else:
+			r.events.append({"id": "boss_stomp", "x": r.x, "y": y})
+		return
+	_damage(r, 3.0 * r.power() if mode == Mode.DIZZY else 2.0 * r.power(), "stomp")
+	r.events.append({"id": "boss_stomp", "x": r.x, "y": y})
+	_streak(r)
+
+
+## 踩到首領也算連擊
+func _streak(r) -> void:
+	var was: int = r.tier()
+	r.combo += 1
+	r.best_combo = maxi(r.best_combo, r.combo)
+	r.events.append({"id": "streak", "x": r.x, "y": r.feet, "combo": r.combo, "tier": r.tier(), "up": r.tier() > was})
+
+
+## 子彈打到臉。嘴張開打中間、暈的時候打哪裡都算；閉著嘴彈開
+func shot(r, at: float, dmg: int) -> void:
+	if mode == Mode.DIZZY or mode == Mode.OPEN and mouth(at):
+		_damage(r, float(dmg), "shot")
+		r.events.append({"id": "boss_hit", "x": at, "y": y + (40.0 if mode == Mode.OPEN else 0.0)})
+	elif mode in [Mode.SHUT, Mode.TELL, Mode.OPEN]:
+		r.events.append({"id": "clang", "x": at, "y": y})
+
+
+func _damage(r, dmg: float, _how: String) -> void:
+	if mode in [Mode.ENTER, Mode.DYING]:
+		return
+	var was := angry()
+	hp -= dmg
+	hit_t = r.tick
+	if hp > 0.0:
+		if angry() and not was:
+			r.events.append({"id": "roar", "x": Data.WIDTH / 2.0, "y": y})
+		return
+	hp = 0.0
+	suck = 0.0
+	tongue = 0.0
+	pillars.clear()
+	gears.clear()
+	r.bolts.clear()
+	_go(Mode.DYING)
+	r.events.append({"id": "boss_dead", "x": Data.WIDTH / 2.0, "y": y})

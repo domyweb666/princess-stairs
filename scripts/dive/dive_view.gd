@@ -1,0 +1,1304 @@
+extends Node2D
+## 吃塔怪的世界、操作和打擊感。規則在 dive_rules.gd，貼在螢幕上的東西（血、選單、結算）在 dive_ui.gd，怪獸的畫法在 dive_face.gd。
+## 畫法照 STYLE_GUIDE.md。手機：左下角左右移動，右半邊跳和開槍。電腦：方向鍵加空白鍵。
+
+const Rules := preload("res://scripts/dive/dive_rules.gd")
+const Data := Rules.Data
+const Art := preload("res://scripts/dive/dive_art.gd")
+const Bot := preload("res://scripts/dive/dive_bot.gd")
+const Ui := preload("res://scripts/dive/dive_ui.gd")
+const Save := preload("res://scripts/dive/dive_save.gd")
+const Sound := preload("res://scripts/dive/dive_sound.gd")
+const Face := preload("res://scripts/dive/dive_face.gd")
+const T := Rules.T
+const F := Rules.F
+const Phase := Rules.Phase
+const FONT := preload("res://assets/fonts/Cubic_11.ttf")
+
+const W := 720.0
+const WALL := 24.0
+const PX := 3.0
+const TILE := 24.0
+const TICK := 1.0 / 60.0
+const STRIP := 72.0             # 最上面放血和樓層的磚帶
+const NEED := 1180.0            # 至少要看到這麼高的井，不夠就整個畫面一起縮小
+const FIRE_X := 0.54            # 手指在這條線右邊＝跳和開槍
+const FIRE_KEYS := [KEY_SPACE, KEY_DOWN, KEY_S, KEY_UP, KEY_W, KEY_Z, KEY_X, KEY_J, KEY_K, KEY_ENTER]
+const BG_SPEED := [0.35, 0.3, 0.28]
+const BG_H := 512.0 * PX
+
+enum Screen { TITLE, RUN, WARDROBE, BOOK, SETTINGS, OVER }
+
+var rules: Rules
+var font: FontFile
+var ui: Ui
+var save: Save
+var sound: Sound
+var screen: int = Screen.TITLE
+var back_to: int = Screen.TITLE
+var paused := false
+var H := 1280.0
+var side := 0.0
+var top := STRIP
+var band := 0.0
+var z := 1.0
+var acc := 0.0
+var t := 0.0
+var area_now := -1
+var scroll := 0.0               # 背景往上捲多少；首領戰時自己一直捲
+var js: JavaScriptObject = null
+
+# 操作
+var steer := {}
+var firing := {}
+var tapped := false
+var touch := false
+
+# 打擊感
+var freeze := 0.0
+var trauma := 0.0
+var kick := 0.0
+var open := 0.0
+var squash := 0.0
+var muzzle := 0.0
+var empty_t := 0.0
+var combo_pop := 0.0
+var heart_t := 0.0
+var gem_t := 0.0
+var bits: Array = []
+var pops: Array = []
+var rings: Array = []
+var falls: Array = []
+var trail: Array = []
+var beams: Array = []
+var zaps: Array = []
+var flash_t := 0.0              # 怪獸或首領被打到，整張臉白一下
+var beat := 0.0
+var step_t := 0.0
+var bubble_t := 0.0
+var quiet := 0.0                # 剛進側洞、剛過關時音樂轉小
+
+var dead_t := 0.0
+var dead_y := 0.0
+var dead_vy := 0.0
+var card_t := 0.0
+var cursor := 1
+var picked := -1
+var picked_t := 0.0
+var pay_t := 9.0
+var pay := {}
+var banner := ["", ""]
+var banner_t := 0.0
+var over := {}                  # 結算要顯示的東西
+var win_t := 0.0
+
+# 桌面版自動試玩和截圖用：--auto=一般 --style=air --seed=3 --shots=資料夾 --every=6 --from=0 --max=600 --touch=1
+var auto := {}
+var bot: Bot = null
+var frame := 0
+
+
+func _ready() -> void:
+	Art.setup()
+	font = FONT.duplicate()
+	font.antialiasing = TextServer.FONT_ANTIALIASING_NONE
+	font.hinting = TextServer.HINTING_NONE
+	font.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--") and "=" in a:
+			auto[a.get_slice("=", 0).trim_prefix("--")] = a.get_slice("=", 1)
+	if OS.has_feature("web"):       # 專案開了滑鼠模擬觸控，Godot 會一直說有觸控，要問瀏覽器
+		js = JavaScriptBridge.get_interface("diveHost")
+		touch = js != null and bool(js.touch)
+	else:
+		touch = OS.has_feature("mobile")
+	touch = touch or auto.has("touch")
+	save = Save.new(js)
+	save.read_only = auto.has("shots")
+	save.load_file()
+	sound = Sound.new()
+	add_child(sound)
+	sound.setup(save)
+	var layer := CanvasLayer.new()
+	layer.layer = 10
+	add_child(layer)
+	ui = Ui.new()
+	ui.view = self
+	ui.font = font
+	layer.add_child(ui)
+	get_tree().auto_accept_quit = true
+	_layout()
+	new_run(false)
+
+
+## 開新的一局。go 直接開始，不經過標題
+func new_run(go := true) -> void:
+	var o := {"first": save.runs == 0, "outfit": save.worn, "hard": save.hard if save.wins > 0 else 0, "guns": save.guns(), "relics": save.relics()}
+	if auto.has("all"):
+		o.guns = Data.GUNS.keys()
+		o.relics = Data.RELICS.keys()
+	if auto.has("outfit"):
+		o.outfit = auto.outfit
+	if auto.has("first"):
+		o.first = auto.first == "1"
+	rules = Rules.new(int(auto.get("seed", randi() & 0x7fffffff)), o)
+	if auto.has("gun"):
+		rules.gun = auto.gun
+	if auto.has("stage"):
+		_jump_to(int(auto.stage), auto.get("boss", "") == "1")
+	screen = Screen.RUN if go else Screen.TITLE
+	paused = false
+	acc = 0.0
+	freeze = 0.0
+	trauma = 0.0
+	dead_t = 0.0
+	win_t = 0.0
+	card_t = 0.0
+	picked = -1
+	pay_t = 9.0
+	banner_t = 0.0
+	heart_t = 0.0
+	quiet = 0.0
+	scroll = 0.0
+	area_now = rules.area()
+	steer.clear()
+	firing.clear()
+	for a in [bits, pops, rings, falls, trail, beams, zaps]:
+		a.clear()
+	if auto.has("auto"):
+		screen = Screen.RUN
+		bot = Bot.new(rules, auto.auto, auto.get("style", "air"), 7)
+	sound.music("title" if screen == Screen.TITLE else "area%d" % rules.area())
+
+
+## 檢查畫面用：直接跳到某一關或某區的首領
+func _jump_to(n: int, to_boss: bool) -> void:
+	rules.stage = n
+	rules.opts.first = false
+	rules._plan_stage()
+	rules.stage_y = rules.feet
+	rules.rows.clear()
+	rules.foes.clear()
+	rules.coins.clear()
+	rules.alcoves.clear()
+	rules.next_row = int(Rules.START_Y / Rules.CELL)
+	rules._add(Rules.Levels.START, false)
+	rules._grow()
+	if to_boss:
+		rules.grounded = false
+		rules.boss_wait = true
+		rules.start_boss()
+
+
+func _layout() -> void:
+	var win := Vector2(get_window().size)
+	var h := W * win.y / maxf(win.x, 1.0)
+	var inset := 0.0
+	if OS.has_feature("mobile"):
+		inset = DisplayServer.get_display_safe_area().position.y * W / maxf(win.x, 1.0)
+	var low := clampf(h * 0.21, 190.0, 300.0) if touch else 0.0
+	z = minf(1.0, (h - STRIP - inset - low) / NEED)
+	var want := Vector2i(roundi(W / z), 1280)
+	if get_window().content_scale_size != want:
+		get_window().content_scale_size = want
+	var size := get_viewport_rect().size
+	H = size.y
+	side = Art.snap((size.x - W) / 2.0)
+	top = Art.snap((STRIP + inset) / z)
+	band = Art.snap(low / z)
+	ui.layout(H, top - STRIP)
+	ui.position.x = side
+
+
+func _process(delta: float) -> void:
+	_layout()
+	delta = TICK if auto.has("shots") else minf(delta, 0.1)
+	t += delta
+	ui.t += delta
+	sound.tick(delta)
+	if not paused:
+		_decay(delta)
+		if freeze > 0.0:
+			freeze -= delta
+		else:
+			_advance(delta)
+	var s := trauma * trauma * 26.0 * float(save.shake)
+	position = Vector2(side + Art.snap(randf_range(-s, s)), Art.snap(randf_range(-s, s) - kick * float(save.shake)))
+	queue_redraw()
+	ui.queue_redraw()
+	if auto.has("shots"):
+		_capture()
+	if js != null and bool(js.debug):
+		_tell_host()
+
+
+func playing() -> bool:
+	return screen == Screen.RUN and not paused
+
+
+func _advance(delta: float) -> void:
+	if screen == Screen.TITLE:
+		_animate(delta)
+		return
+	if screen != Screen.RUN:
+		return
+	_animate(delta)
+	match rules.phase:
+		Phase.CARDS:
+			card_t += delta
+			if bot != null and card_t > 1.0 and picked < 0:
+				choose(frame % rules.cards.size())
+			if picked >= 0:
+				picked_t += delta
+				if picked_t > 0.26:
+					rules.choose(picked)
+					picked = -1
+					card_t = 0.0
+					_effects()
+		Phase.DEAD:
+			dead_t += delta
+			dead_vy = minf(dead_vy + 1900.0 * delta, 950.0)
+			dead_y += dead_vy * delta
+			if dead_t > 0.8:
+				_finish()
+		Phase.WIN:
+			win_t += delta
+			if win_t > 7.0:
+				_finish()
+		_:
+			acc += delta
+			while acc >= TICK * 0.999 and rules.phase == Phase.PLAY and freeze <= 0.0:
+				acc -= TICK
+				if bot != null:
+					var a := bot.act()
+					rules.step(a[0], a[1])
+				else:
+					rules.step(_dir(), _fire())
+				tapped = false
+				_effects()
+	if rules.boss != null:
+		scroll += 260.0 * delta
+
+
+## 一局結束，算解鎖、存檔、換到結算頁
+func _finish() -> void:
+	if screen == Screen.OVER:
+		return
+	var win := rules.phase == Phase.WIN
+	over = save.bank(rules, win)
+	over.win = win
+	screen = Screen.OVER
+	ui.open_page()
+	sound.music("")
+	if not over["new"].is_empty():
+		sound.play("unlock")
+	if bot != null and auto.has("loop"):
+		new_run()
+
+
+# ---------- 操作 ----------
+
+func _dir() -> int:
+	var left := Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A)
+	var right := Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D)
+	if left != right:
+		return -1 if left else 1
+	return 0 if steer.is_empty() else steer.values()[-1].dir
+
+
+func _fire() -> bool:
+	return tapped or not firing.is_empty() or FIRE_KEYS.any(func(k): return Input.is_key_pressed(k))
+
+
+## 手指的座標換成 720 寬的螢幕，跟畫面縮多小無關。左撇子模式左右對調
+func _screen_x(p: Vector2) -> float:
+	var sx := p.x * z
+	return W - sx if save.lefty else sx
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			_down(event.index, event.position)
+		else:
+			steer.erase(event.index)
+			firing.erase(event.index)
+			ui.release()
+	elif event is InputEventScreenDrag:
+		_drag(event.index, _screen_x(event.position))
+	elif event is InputEventKey and event.pressed and not event.echo:
+		_key(event.keycode)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		steer.clear()
+		firing.clear()
+		if screen == Screen.RUN and rules != null and rules.phase == Phase.PLAY and bot == null:
+			set_paused(true)
+
+
+func set_paused(on: bool) -> void:
+	if screen != Screen.RUN or rules.phase in [Phase.DEAD, Phase.WIN]:
+		return
+	paused = on
+	steer.clear()
+	firing.clear()
+	sound.hush(on)
+	ui.open_page()
+
+
+func _down(i: int, p: Vector2) -> void:
+	if js != null and not touch:
+		touch = bool(js.touch)
+	var q := p - Vector2(side, 0)
+	if ui.press(q):
+		return
+	if paused or screen in [Screen.WARDROBE, Screen.BOOK, Screen.SETTINGS, Screen.OVER]:
+		return
+	if rules.phase == Phase.CARDS:
+		for c in rules.cards.size():
+			if ui.card(c).grow(6).has_point(q):
+				choose(c)
+		return
+	if rules.phase == Phase.WIN:
+		win_t = maxf(win_t, 7.0) if win_t > 2.5 else win_t
+		return
+	if screen == Screen.TITLE:
+		begin()
+	_hold(i, _screen_x(p))
+
+
+## 從標題開始玩
+func begin() -> void:
+	screen = Screen.RUN
+	sound.music("area0")
+	t = 0.0
+
+
+func _hold(i: int, px: float) -> void:
+	if px > W * FIRE_X:
+		firing[i] = true
+		tapped = true
+	else:
+		steer[i] = {"dir": (-1 if px < W * FIRE_X * 0.5 else 1) * (-1 if save.lefty else 1), "far": px}
+
+
+## 往回滑一小段就換邊，拇指不用抬起來，也不用滑回分界那條線
+func _drag(i: int, px: float) -> void:
+	if not steer.has(i):
+		return
+	var s: Dictionary = steer[i]
+	var d: int = s.dir * (-1 if save.lefty else 1)
+	if (px - s.far) * d > 0.0:
+		s.far = px
+	elif absf(px - s.far) > 34.0:
+		s.dir = -s.dir
+		s.far = px
+
+
+func _key(code: int) -> void:
+	var way := -1 if code in [KEY_LEFT, KEY_A] else (1 if code in [KEY_RIGHT, KEY_D] else 0)
+	if code in [KEY_ESCAPE, KEY_P]:
+		if screen == Screen.RUN:
+			set_paused(not paused)
+		elif screen in [Screen.WARDROBE, Screen.BOOK, Screen.SETTINGS]:
+			ui.act("back")
+		return
+	if ui.key(code, way):
+		return
+	if paused:
+		return
+	if rules.phase == Phase.CARDS and screen == Screen.RUN:
+		if way != 0:
+			cursor = clampi(cursor + way, 0, rules.cards.size() - 1)
+			sound.play("tick")
+		elif code in [KEY_1, KEY_2, KEY_3, KEY_4]:
+			choose(code - KEY_1)
+		elif code in FIRE_KEYS:
+			choose(cursor)
+	elif rules.phase == Phase.WIN:
+		if win_t > 2.5:
+			win_t = 7.0
+	elif screen == Screen.TITLE:
+		if way != 0 or code in FIRE_KEYS:
+			begin()
+			tapped = code in FIRE_KEYS
+	elif code in FIRE_KEYS:
+		tapped = true
+
+
+func choose(i: int) -> void:
+	if card_t < 0.4 or picked >= 0 or i < 0 or i >= rules.cards.size():
+		return
+	picked = i
+	picked_t = 0.0
+	shake(0.3)
+	sound.play("pick")
+
+
+# ---------- 特效 ----------
+
+func _stop(s: float) -> void:
+	freeze = maxf(freeze, s)
+
+
+func shake(v: float) -> void:
+	trauma = minf(1.0, maxf(trauma, v))
+
+
+func _effects() -> void:
+	for e in rules.events:
+		var p := Vector2(e.get("x", 0.0), e.get("y", 0.0))
+		match e.id:
+			"shot":
+				open = 1.0
+				muzzle = 1.0
+				var strong: bool = e.gun in ["scatter", "laser", "bomb"]
+				kick = (12.0 if strong else 6.0) + e.tier * 2.0
+				shake((0.42 if strong else 0.2) + e.tier * 0.03)
+				if e.gun != "flame":
+					for i in 2:
+						_bit(p + Vector2(0, -8), Vector2(randf_range(-260, 260), randf_range(-420, -160)), Art.C_GOLD, 2, 0.4)
+				sound.play("shot_" + e.gun, e.tier)
+				if e.last:
+					sound.play("last")
+			"beam":
+				beams.append({"x": e.x, "y": e.y, "low": e.low, "w": e.w, "t": 0.0})
+			"empty":
+				empty_t = 1.0
+				sound.play("empty")
+			"jump":
+				squash = -1.0
+				_dust(p, 4)
+				sound.play("jump")
+			"airstep":
+				squash = -1.0
+				open = 1.0
+				_burst(p, Art.C_GEM, 8, 320)
+				sound.play("airstep")
+			"land":
+				if e.v > 6.0:
+					squash = 1.0
+					shake(0.12 + e.v * 0.014)
+					_dust(p, 8)
+				sound.play("land")
+			"spring":
+				squash = -1.0
+				_burst(p, Art.C_GOLD, 10, 420)
+				sound.play("spring")
+			"graze":
+				pop("輕點！", p + Vector2(0, -110), Art.C_GEM)
+				_burst(p, Art.C_GEM, 8, 320)
+				sound.play("graze")
+			"hit":
+				_burst(p, Art.C_TEXT, 6, 340)
+				shake(0.24)
+				_stop(0.016)
+				sound.play("hit")
+			"clang":
+				_burst(p, Art.C_DIM, 6, 420)
+				sound.play("clang")
+			"spark":
+				_burst(p, Art.C_GOLD, 4, 260, 1)
+			"crack":
+				_burst(p, Art.C_MOB, 6, 260)
+				sound.play("hit")
+			"loosen":
+				_dust(p, 6)
+				sound.play("loosen")
+			"break":
+				_debris(e.kind, p)
+			"kill":
+				_killed(e, p)
+			"poof":
+				_burst(p, Art.C_DIM, 8, 380)
+			"streak":
+				_combo(e, p + Vector2(0, -30))
+			"blast":
+				rings.append({"p": p, "r": e.r, "t": 0.0})
+				_burst(p, Art.C_GOLD, 20, 760, 3)
+				_burst(p, Art.C_MOB, 10, 520, 3)
+				shake(0.62)
+				_stop(0.06)
+				sound.play("blast")
+			"zap":
+				zaps.append({"a": p, "b": Vector2(e.tx, e.ty), "t": 0.0})
+				sound.play("zap")
+			"nova":
+				rings.append({"p": p, "r": 200.0, "t": 0.0})
+				sound.play("blast")
+			"coin":
+				gem_t = 1.0
+				sound.play("coin")
+			"catch":
+				_burst(p + Vector2(0, -50), Art.C_GOLD, 4, 240)
+				sound.play("graze")
+			"heal":
+				pop("+%d 血" % e.n, p + Vector2(0, -110), Art.C_GOLD)
+				_burst(p + Vector2(0, -24), Art.C_HURT, 14, 420)
+				heart_t = 0.0
+				sound.play("heal")
+			"full":
+				pop("血滿了，換寶石", p + Vector2(0, -110), Art.C_GEM)
+				sound.play("coin")
+			"more_ammo":
+				pop("子彈上限 +%d" % e.n, p + Vector2(0, 90), Art.C_GOLD)
+				sound.play("heal")
+			"pay":
+				pay_t = 0.0
+				pay = e
+				if e.tier > 0:
+					rings.append({"p": p, "r": 90.0 + e.tier * 50.0, "t": 0.0})
+					shake(0.25 + e.tier * 0.1)
+					_stop(0.05)
+				for i in mini(e.gems, 24):
+					_bit(p + Vector2(0, -20), Vector2(randf_range(-420, 420), randf_range(-760, -200)), Art.C_GEM, 2, 0.7)
+				sound.play("pay", e.tier)
+			"hurt":
+				shake(0.95)
+				heart_t = 1.2
+				_burst(p + Vector2(0, -24), Art.C_HURT, 24, 640)
+				if rules.hp > 0:
+					pop("最後一格血！" if rules.hp == 1 else "-1 血", p + Vector2(0, -110), Art.C_TEXT)
+				if e.cause == Rules.Cause.BITE:
+					_bite_bits()
+					sound.play("bite")
+				_stop(0.15)
+				sound.play("hurt")
+			"dead":
+				dead_y = 0.0
+				dead_vy = -400.0
+				steer.clear()
+				firing.clear()
+				_stop(0.32)
+				sound.play("dead")
+				sound.music("")
+			"cards":
+				card_t = 0.0
+				cursor = mini(1, rules.cards.size() - 1)
+				steer.clear()
+				firing.clear()
+				sound.play("cards")
+			"chosen":
+				_burst(p + Vector2(0, -30), Art.C_GOLD, 16, 480)
+			"gate":
+				shake(0.6)
+				_stop(0.08)
+				for i in 10:
+					_bit(Vector2(randf() * Rules.WIDTH, e.y + 40.0), Vector2(randf_range(-160, 160), randf_range(-80, 240)), Art.C_DIM, 2, 0.6)
+				_say("第 %s 關 過了" % rules.stage_name(), "")
+				sound.play("gate")
+				sound.hush(true, 0.5)
+			"bang":
+				if rules.beast.t > 40:
+					shake(0.3)
+				for i in 5:
+					_bit(Vector2(randf() * Rules.WIDTH, e.y + 40.0), Vector2(randf_range(-60, 60), 60.0), Art.C_DIM, 1, 0.5)
+				sound.play("bang")
+			"hatch":
+				sound.play("loosen")
+			"stage":
+				if e.new_area:
+					_say(Data.AREAS[e.area], "第 %s 關" % e.name)
+				else:
+					_say("第 %s 關" % e.name, Data.ROUTES[rules.route].name)
+				if area_now != e.area:
+					area_now = e.area
+				sound.music("area%d" % e.area)
+				sound.hush(false)
+				sound.play("stage")
+			"wake":
+				_say("牠醒了！", "") if rules.opts.first else null
+				shake(0.7)
+				_bite_bits()
+				sound.play("roar")
+			"back":
+				shake(0.6)
+				_bite_bits()
+				sound.play("roar")
+			"tell":
+				sound.play("tell_" + e.move)
+			"lunge":
+				shake(0.7)
+				_bite_bits()
+				sound.play("lunge")
+			"lick":
+				shake(0.4)
+				sound.play("lick")
+			"spit":
+				shake(0.4)
+				sound.play("spit")
+			"inhale":
+				sound.play("inhale")
+			"eat":
+				_burst(p + Vector2(0, 10), Art.C_MOB, 7, 300)
+				sound.play("eat")
+			"chili":
+				_burst(p + Vector2(0, 10), Art.C_HURT, 16, 520)
+				pop("嗆到了！", p + Vector2(0, 90), Art.C_GOLD)
+				sound.play("swallow")
+			"swallow":
+				pop("吞下炸彈！", Vector2(Rules.WIDTH / 2.0, p.y + 110.0), Art.C_GOLD)
+				_burst(p, Art.C_GOLD, 30, 800, 3)
+				flash_t = 0.12
+				shake(0.9)
+				_stop(0.12)
+				sound.play("swallow")
+			"dodge":
+				if e.y - rules.cam > 0.0:
+					pop("閃過！", p + Vector2(0, -130), Art.C_GEM)
+				sound.play("dodge")
+			"poke":
+				_burst(p, Art.C_TEXT, 5, 300)
+				flash_t = 0.05
+				sound.play("hit")
+			"rubble":
+				_burst(p, Art.C_DIM, 8, 360)
+				sound.play("break")
+			"cannon":
+				_burst(p, Art.C_GOLD, 5, 260)
+				sound.play("cannon")
+			"cuckoo":
+				sound.play("cuckoo")
+			"ember", "smoke":
+				_dust(p, 6)
+				sound.play("ember")
+			"pillar":
+				shake(0.5)
+				sound.play("pillar")
+			"lit":
+				pop("點燃！", p + Vector2(0, -80), Art.C_GOLD)
+				sound.play("lit")
+			"balloon":
+				squash = -1.0
+				_burst(p, Art.C_ITEM, 10, 420)
+				_stop(0.03)
+				sound.play("balloon")
+			"bubble":
+				bubble_t = 0.25
+				sound.play("bubble" if e.on else "unbubble")
+				sound.hush(e.on, 0.35)
+			"take":
+				_burst(p + Vector2(0, -50), Art.C_GOLD, 14, 420)
+				shake(0.2)
+				var it: Dictionary = e.item
+				if it.kind == "gun":
+					_say(Data.GUNS[it.gun].name, "".join(Data.GUNS[it.gun].say))
+				elif it.kind == "relic":
+					_say(Data.RELICS[it.relic].name, "")
+				sound.play("take")
+			"deny":
+				pop("寶石不夠", p + Vector2(0, -170), Art.C_MOB)
+				sound.play("deny")
+			"piggy":
+				pop("撲滿 +%d" % e.n, p + Vector2(0, -130), Art.C_GEM)
+			"boss_soon":
+				_say("牠跳下去了！", "")
+				sound.music("")
+				sound.hush(false)
+				sound.play("dive")
+			"boss":
+				_say(Rules.Boss.NAMES[rules.boss.area], "")
+				shake(0.8)
+				sound.music("boss")
+			"roar":
+				shake(0.8)
+				sound.play("roar")
+			"boss_tell":
+				sound.play("tell_lunge")
+			"boss_open":
+				shake(0.35)
+				sound.play("mouth")
+			"boss_hit":
+				flash_t = 0.04
+				_burst(p, Art.C_HURT, 5, 420)
+				shake(0.22)
+				_stop(0.014)
+				sound.play("hit")
+			"boss_stomp":
+				squash = -1.0
+				_dust(p, 8)
+				shake(0.3)
+				_stop(0.035)
+				sound.play("stomp", rules.combo)
+			"eye":
+				flash_t = 0.09
+				_burst(p, Art.C_GOLD, 20, 700, 3)
+				pop("戳到眼睛！", p + Vector2(0, -110), Art.C_GOLD)
+				shake(0.6)
+				_stop(0.09)
+				sound.play("eye")
+			"boss_dizzy":
+				pop("牠暈了！隨便打", Vector2(Rules.WIDTH / 2.0, rules.boss.y - 180.0), Art.C_GOLD)
+				sound.play("swallow")
+			"boss_dead":
+				flash_t = 0.3
+				shake(1.0)
+				_stop(0.4)
+				sound.play("boss_dead")
+				sound.music("")
+			"win":
+				win_t = 0.0
+				sound.music("win")
+
+
+func _combo(e: Dictionary, p: Vector2) -> void:
+	combo_pop = 1.0
+	if e.up:
+		var words := ["", "子彈變強！", "子彈貫穿！", "全開！"]
+		pop(words[e.tier], p + Vector2(0, -130), Art.C_GOLD)
+		rings.append({"p": p, "r": 120.0 + e.tier * 30.0, "t": 0.0})
+		sound.play("tier", e.tier)
+
+
+func _killed(e: Dictionary, p: Vector2) -> void:
+	var red: bool = e.kind in Data.RED
+	var c: Color = Art.C_HURT if red else (Art.C_DIM if e.kind in [F.SHELL, F.CANNON] else Art.C_MOB)
+	_burst(p, c, 12, 620)
+	_burst(p, Art.C_TEXT, 5, 420)
+	falls.append({"p": p, "v": Vector2(randf_range(-240, 240), 520.0 if e.how in ["stomp", "shot"] else -200.0), "t": 0.0, "kind": e.kind})
+	if e.how == "stomp":
+		squash = -1.0
+		rings.append({"p": p + Vector2(0, -14), "r": 84.0, "t": 0.0})
+		shake(0.42)
+		_stop(0.062)
+		sound.play("stomp", e.combo)
+	else:
+		shake(0.32)
+		_stop(0.034)
+		sound.play("kill", e.combo)
+	_combo(e, p)
+
+
+func _debris(kind: int, p: Vector2) -> void:
+	var c: Array = {T.STONE: [Art.C_GRASS, Art.C_DIM], T.BRICK: [Art.C_DIM, Art.C_STONE], T.GEM_BRICK: [Art.C_DIM, Art.C_STONE], T.SPIKE: [Art.C_MOB, Art.C_HURT],
+		T.SPRING: [Art.C_GOLD, Art.C_TEXT], T.FRAG: [Art.C_DIM, Art.C_GOLD], T.HATCH: [Art.C_GOLD, Art.C_MOB]}.get(kind, [Art.C_GRASS, Art.C_OFF])
+	for i in 6:
+		_bit(p + Vector2(randf_range(-18, 18), randf_range(-14, 14)), Vector2(randf_range(-260, 260), randf_range(-120, 420)), c[i % 2], 2 + i % 2, 0.6)
+	if kind != T.SPRING:
+		shake(0.26)
+		sound.play("break")
+
+
+## 怪獸動的時候牆上掉碎屑
+func _bite_bits() -> void:
+	for i in 16:
+		var left := i % 2 == 0
+		_bit(Vector2(randf_range(0, 60) if left else Rules.WIDTH - randf_range(0, 60), rules.beast.y + randf_range(-40, 40)), Vector2(randf_range(0, 240) * (1 if left else -1), randf_range(-100, 300)), Art.C_STONE if i % 3 else Art.C_DIM, 2 + i % 2, 0.7)
+
+
+func _say(big: String, small: String) -> void:
+	banner = [big, small]
+	banner_t = 1.9
+
+
+## 碎屑：n 是幾個像素格大。不透明，時間到直接消失
+func _bit(p: Vector2, v: Vector2, c: Color, n: int, life: float) -> void:
+	if bits.size() < 240:
+		bits.append({"p": p, "v": v, "c": c, "r": n * PX, "t": 0.0, "life": life * randf_range(0.7, 1.1)})
+
+
+func _burst(p: Vector2, c: Color, n: int, v: float, size := 2) -> void:
+	for i in n:
+		_bit(p, Vector2.from_angle(randf() * TAU) * v * randf_range(0.35, 1.0), c, size - i % 2 if size > 1 else 1, 0.42)
+
+
+func _dust(p: Vector2, n: int) -> void:
+	for i in n:
+		_bit(p, Vector2(randf_range(-280, 280), randf_range(-130, -20)), Art.C_DIM, 1 + i % 2, 0.35)
+
+
+func pop(s: String, p: Vector2, c: Color) -> void:
+	for q in pops:              # 不要兩排字疊在一起
+		if q.t < 0.35 and absf(q.p.y - p.y) < 40.0 and absf(q.p.x - p.x) < 200.0:
+			p.y -= 42.0
+	pops.append({"s": s, "p": p, "c": c, "t": 0.0})
+
+
+func _decay(delta: float) -> void:
+	trauma = maxf(0.0, trauma - 2.6 * delta)
+	kick = move_toward(kick, 0.0, 90.0 * delta)
+	muzzle = maxf(0.0, muzzle - delta * 16.0)
+	empty_t = maxf(0.0, empty_t - delta * 4.0)
+	combo_pop = maxf(0.0, combo_pop - delta * 6.0)
+	heart_t = maxf(0.0, heart_t - delta)
+	gem_t = maxf(0.0, gem_t - delta * 8.0)
+	flash_t = maxf(0.0, flash_t - delta)
+	banner_t = maxf(0.0, banner_t - delta)
+	bubble_t = maxf(0.0, bubble_t - delta)
+	pay_t += delta
+
+
+func _animate(delta: float) -> void:
+	open = maxf(0.0, open - delta * 4.5)
+	squash = move_toward(squash, 0.0, delta * 6.0)
+	for b in bits:
+		b.t += delta
+		b.v.y += 1500.0 * delta
+		b.v *= 1.0 - 1.6 * delta
+		b.p += b.v * delta
+	bits = bits.filter(func(b): return b.t < b.life)
+	for q in pops:
+		q.t += delta
+	pops = pops.filter(func(q): return q.t < 0.8)
+	for q in rings:
+		q.t += delta
+	rings = rings.filter(func(q): return q.t < 0.26)
+	for q in beams + zaps:
+		q.t += delta
+	beams = beams.filter(func(q): return q.t < 0.14)
+	zaps = zaps.filter(func(q): return q.t < 0.14)
+	for q in falls:
+		q.t += delta
+		q.v.y += 1800.0 * delta
+		q.p += q.v * delta
+	falls = falls.filter(func(q): return q.t < 0.7)
+	if screen != Screen.RUN or rules.phase != Phase.PLAY:
+		return
+	trail.push_front(Vector2(rules.x, rules.feet))
+	if trail.size() > 9:
+		trail.pop_back()
+	var b := rules.beast
+	if b.active() and not rules.frozen:
+		var g := rules.gap()
+		beat -= delta
+		if g < 190.0 and beat <= 0.0 and rules.safe <= 0:
+			beat = 0.16 + maxf(g, 0.0) / 190.0 * 0.3
+			sound.play("danger")
+		step_t -= delta             # 爬牆的腳步聲和碎屑
+		if step_t <= 0.0 and b.stun <= 0:
+			step_t = 0.42 - b.anger * 0.0016
+			for i in 2:
+				_bit(Vector2(randf_range(4, 40) if i == 0 else Rules.WIDTH - randf_range(4, 40), b.y - 20.0), Vector2(randf_range(-40, 40), 120.0), Art.C_STONE, 2, 0.7)
+			if b.y > rules.cam - 60.0:
+				sound.play("step")
+	sound.danger(clampf(1.0 - rules.gap() / 420.0, 0.0, 1.0) if b.active() and not rules.frozen else 0.0)
+
+
+# ---------- 畫 ----------
+
+func at(p: Vector2) -> Vector2:
+	return Vector2(WALL + p.x, top + p.y - rules.cam)
+
+
+func at_px(p: Vector2) -> Vector2:
+	return at(p).snapped(Vector2(PX, PX))
+
+
+## 井裡最低看到哪裡（世界座標）
+func low() -> float:
+	return rules.cam + H - band - top
+
+
+func _draw() -> void:
+	if screen in [Screen.WARDROBE, Screen.BOOK, Screen.SETTINGS, Screen.OVER]:
+		return
+	_draw_back()
+	_draw_rooms()
+	_draw_tiles()
+	_draw_rest()
+	for c: Rules.Coin in rules.coins if screen != Screen.TITLE else []:
+		if c.y > rules.cam - 40.0 and c.y < low() + 40.0:
+			Art.gem(self, at(Vector2(c.x, c.y)), t, int(c.x / 7.0))
+	Face.tells_behind(self)
+	if rules.boss != null:
+		Face.boss(self)
+	if screen != Screen.TITLE:
+		_draw_foes()
+	_draw_shots()
+	for q in rings:
+		Art.ring(self, at(q.p), q.r, q.t / 0.26)
+	if rules.phase == Phase.WIN:
+		_draw_ending()
+	elif rules.phase != Phase.DEAD:
+		_draw_hero()
+	elif dead_t < 1.2:
+		_draw_player("dying_0", at(Vector2(rules.x, rules.feet + dead_y)), rules.face < 0)
+	if rules.boss == null:
+		Face.chase(self)
+	for b in bits:
+		Art.dot(self, at(b.p), b.r, b.c)
+	_draw_walls()
+	for q in pops:
+		outlined(q.s, at(q.p) - Vector2(0, 90.0 * q.t), q.c)
+
+
+## 直接疊在畫面上的字，描一圈底色
+func outlined(s: String, p: Vector2, c: Color, px := 36) -> void:
+	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	var q := Vector2(Art.snap(clampf(p.x, TILE + 6.0 + w / 2.0, W - TILE - 6.0 - w / 2.0) - w / 2.0), Art.snap(maxf(p.y, top + 40.0)))
+	draw_string_outline(font, q, s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 12, Art.C_BG)
+	draw_string(font, q, s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, c)
+
+
+func _draw_back() -> void:
+	var y0 := -fposmod(rules.cam * BG_SPEED[area_now] + scroll, BG_H)
+	var y := y0
+	while y < H - band:
+		Art.put(self, "bg_%d" % area_now, Vector2(0, y))
+		y += BG_H
+	if rules.beast.mode == rules.beast.Mode.DIVE:
+		Face.dive(self)
+	var fast := clampf((rules.vy - 9.0) / 4.5, 0.0, 1.0)
+	if rules.boss != null:
+		fast = 1.0
+	if fast > 0.0 and rules.phase == Phase.PLAY and not rules.frozen:
+		for i in int(9 * fast):
+			var x := Art.snap(WALL + fmod(i * 173.0 + 40.0, W - WALL * 2))
+			Art.box(self, Rect2(x, Art.snap(H - fposmod(t * 1900.0 + i * 337.0, H + 260.0)), PX, 150), Art.C_OFF)
+	if save.best > 3 and save.runs > 0 and rules.boss == null:
+		var b := at_px(Vector2(0, Rules.START_Y + save.best * Data.FLOOR_PX)).y
+		if b > top and b < H + 40.0:
+			for i in 28:
+				Art.box(self, Rect2(WALL + i * TILE, b, 12, PX * 2), Art.C_GOLD)
+			outlined("最高紀錄", Vector2(0, b - 12.0), Art.C_GOLD)
+
+
+func _draw_tiles() -> void:
+	var a := int(floorf(rules.cam / Rules.CELL)) - 1
+	var b := int(low() / Rules.CELL) + 1
+	for r in range(a, b + 1):
+		if not rules.rows.has(r) or screen == Screen.TITLE and r > int(Rules.START_Y / Rules.CELL):
+			continue
+		var row: Array = rules.rows[r]
+		for c in row.size():
+			var k: int = row[c]
+			if k == T.NONE:
+				continue
+			var key: int = r * 100 + c
+			var extra := 1 if rules.weak.has(key) or rules.falling.has(key) else 0
+			Art.tile(self, area_now, k, at_px(Vector2(c * Rules.CELL, r * Rules.CELL)), t, c == 0 or row[c - 1] != k, c == 13 or row[c + 1] != k, r * 5 + c, extra)
+
+
+## 側洞：後面的牆、雨棚、老闆、東西、泡泡
+func _draw_rooms() -> void:
+	for a in rules.alcoves:
+		if a.floor < rules.cam - 60.0 or a.y0 > low() + 60.0:
+			continue
+		var x0: float = 0.0 if a.side < 0 else Rules.WIDTH - 5 * Rules.CELL
+		var roof: float = a.floor - 5 * Rules.CELL
+		var p := at_px(Vector2(x0, roof))
+		var kind: String = {"gun": "weapon", "shop": "shop", "gems": "gems"}[a.kind]
+		Art.box(self, Rect2(p, Vector2(240, 5 * Rules.CELL)), Art.C_BG)
+		for i in 10:
+			Art.put(self, "awn_%s_%d" % [kind, i % 2], p + Vector2(i * 24, 0))
+		var sign_c := p + Vector2(120, 66)
+		Art.mid(self, {"gun": "w_gun", "shop": "i_r_shop", "gems": "gem"}[a.kind], sign_c, false, PX)
+		for s in [18.0, 198.0]:
+			Art.put(self, "torch_%d" % (int(t / 0.16) % 3), p + Vector2(s, 66))
+		if a.kind == "shop":
+			Art.stand(self, "keeper_%d" % (int(t * 3.0) % 2), at(Vector2(x0 + (24.0 if a.side < 0 else 216.0), a.floor)), a.side > 0)
+		for it in a["items"]:
+			if it.sold:
+				continue
+			var foot := at(Vector2(it.x, a.floor))
+			Art.stand(self, "stand", foot, false, PX)
+			var bob := PX if int(t * 3.0 + it.x) % 2 == 0 else 0.0
+			Art.stand(self, item_icon(it), foot - Vector2(0, 30.0 + bob))
+		# 泡泡：一圈會走的虛線
+		var r := Rect2(at(Vector2(a.x0, a.y0)), Vector2(a.x1 - a.x0, a.y1 - a.y0))
+		var c: Color = Art.C_GEM if rules.frozen else Art.C_ITEM
+		var n := int(r.size.y / 24.0)
+		var edge: float = r.end.x if a.side < 0 else r.position.x
+		for i in n:
+			var k := float(i) / (n - 1) * 2.0 - 1.0
+			var off := 21.0 * (1.0 - k * k) * (1.0 if a.side < 0 else -1.0)
+			if (i + int(t * 6.0)) % 3 != 0:
+				Art.dot(self, Vector2(edge + off, r.position.y + i * 24.0), 9.0, c)
+
+
+func item_icon(it: Dictionary) -> String:
+	match it.kind:
+		"gun": return "w_" + it.gun
+		"relic": return "i_" + Data.RELICS[it.relic].icon
+	return Data.GOODS[it.kind].icon
+
+
+func item_name(it: Dictionary) -> String:
+	match it.kind:
+		"gun": return Data.GUNS[it.gun].name
+		"relic": return Data.RELICS[it.relic].name
+	return Data.GOODS[it.kind].name
+
+
+## 樓梯間：牆上的旗、鐵門、木牌
+func _draw_rest() -> void:
+	if rules.rest.is_empty():
+		return
+	var r := rules.rest
+	var foot := at_px(Vector2(0, r.floor))
+	if foot.y > H + 700.0:
+		return
+	for x in [204.0, 420.0]:
+		Art.put(self, "banner", Vector2(WALL + x, foot.y - 192))
+	for x in [270.0, 378.0]:
+		Art.put(self, "torch_%d" % (int(t / 0.16) % 3), Vector2(WALL + x, foot.y - 132))
+	for i in 2:
+		var to: Dictionary = Data.ROUTES[r.routes[i]]
+		var cx := WALL + (2.5 if i == 0 else 11.5) * Rules.CELL
+		Art.stand(self, "sign", Vector2(cx + (66 if i == 0 else -66), foot.y))
+		Art.mid(self, to.icon, Vector2(cx + (66 if i == 0 else -66), foot.y - 60))
+		if r.carded and rules.phase == Phase.PLAY:
+			var tx := cx + (24 if i == 0 else -24)
+			var near: bool = absf(rules.x - (cx - WALL)) < 100.0
+			outlined(to.name, Vector2(tx, foot.y - 150 - (0 if to.say == "" else 42)), Art.C_GOLD if near else Art.C_TEXT)
+			if to.say != "":
+				outlined(to.say, Vector2(tx, foot.y - 150), Art.C_DIM)
+			if int(t * 3.0) % 2 == 0:
+				Art.stand(self, "arrow", Vector2(cx, foot.y - 12))
+
+
+func gate_y() -> float:
+	return rules.rest.gate if not rules.rest.is_empty() else 0.0
+
+
+func _draw_foes() -> void:
+	for f: Rules.Foe in rules.foes:
+		if f.y < rules.cam - 80.0 or f.y > low() + 60.0:
+			continue
+		var p := at(Vector2(f.x, f.y))
+		var tt := (0.0 if rules.frozen else t) + f.ox * 0.01
+		var w := "W" if rules.tick - f.hit_t < 4 else ""
+		match f.kind:
+			F.CANNON:
+				var hot := f.mode > 100 and f.mode % 6 < 3
+				Art.stand(self, w + ("cannon_1" if hot else "cannon_0"), p + Vector2(0, 18), f.dir < 0)
+			F.CUCKOO:
+				if f.mode == 0:
+					_clock_door(p, false)
+				elif f.mode == 1:
+					_clock_door(p, true)
+					Art.stand(self, w + "cuckoo_0", p + Vector2(f.dir * minf(f.t * 0.7, 18.0), 21), f.dir < 0)
+				else:
+					Art.stand(self, w + "cuckoo_%d" % (int(tt * 12.0) % 2), p + Vector2(0, 21), f.dir < 0)
+			F.EMBER:
+				if f.mode < 2:      # 出發前地上冒火星
+					for i in 3:
+						Art.dot(self, p + Vector2(sin(tt * 9.0 + i * 2.0) * 18.0, -fposmod(tt * 90.0 + i * 20.0, 60.0)), 6.0, [Art.C_GOLD, Art.C_MOB, Art.C_HURT][i])
+					if f.mode == 1 and f.t % 8 < 4:
+						Art.mid(self, "arrow", p + Vector2(0, -30), false, -PX if false else PX)
+				else:
+					Art.mid(self, w + "ember_%d" % (int(tt * 10.0) % 2), p)
+			F.GHOST:
+				Art.stand(self, w + "ghost_%d" % (int(tt * 6.0) % 2), p + Vector2(0, 27))
+				if w == "":
+					var look := Vector2(rules.x - f.x, rules.feet - f.y).normalized()
+					Art.dot(self, p + Vector2(0, 6) + look * 7.0, 12.0, Art.C_INK)
+			F.BALL:
+				Art.mid(self, w + "ball_%d" % (int(tt * 7.0) % 2), p)
+			F.GEAR:
+				Art.mid(self, w + "gear_%d" % (int(tt * 9.0) % 2), p)
+			F.BAT:
+				Art.stand(self, w + "bat_%d" % [0, 1, 2, 1][int(tt * 10.0) % 4], p + Vector2(0, 18), f.dir < 0)
+			F.JELLY:
+				Art.stand(self, w + "jelly_%d" % (int(tt * 7.0) % 2), p + Vector2(0, 18), f.dir < 0)
+			F.SLIME:
+				Art.stand(self, w + "slime_%d" % (int(tt * 5.0) % 2), p + Vector2(0, 18), f.dir < 0)
+			F.SHELL:
+				Art.stand(self, w + "shell_%d" % (int(tt * 5.0) % 2), p + Vector2(0, 18), f.dir < 0)
+			F.BOMBS:
+				Art.stand(self, w + "bombs_%d" % (int(tt * 5.0) % 2), p + Vector2(0, 18), f.dir < 0)
+			F.BOMB:
+				Art.mid(self, "bomb_%d" % (int(tt * 8.0) % 2), p)
+				if int(tt * 20.0) % 3 == 0:
+					Art.dot(self, p + Vector2(24 + randf_range(-6, 6), -30), 6.0, Art.C_GOLD)
+			F.LAVA:
+				Art.stand(self, w + "lava_%d" % (int(tt * 4.0) % 2), p + Vector2(0, 18), f.dir < 0)
+			F.MINI:
+				Art.stand(self, w + "mini_%d" % (0 if f.vy < 0.0 else 1), p + Vector2(0, 10), f.vx < 0)
+			F.BALLOON:
+				Art.stand(self, w + "balloon_%d" % (int(f.ox) % 2), p + Vector2(0, 33))
+	for q in falls:
+		var id: String = {F.JELLY: "slime_dead", F.SLIME: "slime_dead", F.BOMBS: "slime_dead", F.BAT: "bat_dead", F.SHELL: "shell_dead", F.BALL: "ball_dead", F.GHOST: "ghost_dead",
+			F.GEAR: "ball_dead", F.CANNON: "cannon_dead", F.CUCKOO: "cuckoo_dead", F.LAVA: "lava_dead", F.MINI: "slime_dead", F.EMBER: "ember_dead"}.get(q.kind, "slime_dead")
+		Art.stand(self, id, at(q.p) + Vector2(0, 18))
+
+
+## 咕咕鳥的小門
+func _clock_door(p: Vector2, opened: bool) -> void:
+	Art.box(self, Rect2((p + Vector2(-24, -33)).snapped(Vector2(PX, PX)), Vector2(48, 60)), Art.C_MOB)
+	Art.box(self, Rect2((p + Vector2(-18, -27)).snapped(Vector2(PX, PX)), Vector2(36, 48)), Art.C_INK if opened else Art.C_HURT)
+	if not opened:
+		Art.box(self, Rect2((p + Vector2(-3, -27)).snapped(Vector2(PX, PX)), Vector2(3, 48)), Art.C_INK)
+		Art.dot(self, p + Vector2(8, 0), 6.0, Art.C_GOLD)
+
+
+func _draw_shots() -> void:
+	for q in beams:
+		var a := at(Vector2(q.x, q.y))
+		var b := minf(at(Vector2(0, q.low)).y, H - band)
+		var w: float = Art.snap(q.w * (1.5 if q.t < 0.05 else (1.0 if q.t < 0.1 else 0.4)))
+		Art.box(self, Rect2(Art.snap(a.x - w), Art.snap(a.y), w * 2.0, b - a.y), Art.C_ITEM)
+		Art.box(self, Rect2(Art.snap(a.x - w * 0.7), Art.snap(a.y), Art.snap(w * 0.7) * 2.0, b - a.y), Art.C_GEM)
+		Art.box(self, Rect2(Art.snap(a.x - w * 0.35), Art.snap(a.y), Art.snap(w * 0.35) * 2.0, b - a.y), Art.C_TEXT)
+	for q in zaps:
+		var d: Vector2 = q.b - q.a
+		var n := int(d.length() / 14.0)
+		for i in n:
+			var k := float(i) / maxf(n, 1.0)
+			Art.dot(self, at(q.a + d * k + Vector2(randf_range(-10, 10), randf_range(-10, 10))), 9.0 if i % 2 else 6.0, Art.C_GOLD if i % 3 else Art.C_TEXT)
+	for s: Rules.Shot in rules.shots:
+		var p := at(Vector2(s.x, s.y))
+		match s.kind:
+			"boom":
+				var turn_i := s.t / 3 % 4
+				Art.mid(self, "boom", p, turn_i in [1, 2], PX)
+				Art.dot(self, p, 9.0, Art.C_TEXT)
+			"bomb":
+				Art.mid(self, "fireball_%d" % (s.t / 4 % 2), p)
+			"flame":
+				Art.dot(self, p, [27.0, 24.0, 21.0, 15.0, 9.0][clampi(4 - s.life / 3, 0, 4)] if s.life < 12 else 21.0, [Art.C_TEXT, Art.C_GOLD, Art.C_MOB, Art.C_HURT][clampi(s.t / 3, 0, 3)])
+			"casing":
+				Art.dot(self, p, 9.0, Art.C_GOLD if s.t % 4 < 2 else Art.C_MOB)
+			"seek":
+				Art.mid(self, "gem_1" if s.t % 4 < 2 else "gem", p)
+				Art.dot(self, p - Vector2(s.vx, s.vy) * 1.6, 6.0, Art.C_ITEM)
+			_:
+				Art.shot(self, p, Vector2(s.vx, s.vy).normalized(), s.big)
+	for b: Rules.Bolt in rules.bolts:
+		var p := at(Vector2(b.x, b.y))
+		match b.kind:
+			"orb": Art.mid(self, "orb_%d" % (b.t / 4 % 2), p, false, PX * 1.0)
+			"rubble": Art.mid(self, "rubble_%d" % (b.t / 6 % 2), p)
+			"fire": Art.mid(self, "fireball_%d" % (b.t / 4 % 2), p, b.vy < 0)
+
+
+func _hero_pose() -> String:
+	if rules.safe > int(Data.FEEL.safe) - 14 and not rules.hits.is_empty():
+		return "dying_%d" % (int(t * 5.0) % 3)
+	if not rules.grounded:
+		return "bounce_0" if rules.vy < -3.0 else "fall_%d" % (int(t * 6.0) % 2)
+	if absf(rules.vx) > 0.8:
+		return "run_%d" % (int(t * 10.0) % 4)
+	return "land_0" if squash > 0.35 else "idle_%d" % (int(t * 3.0) % 2)
+
+
+func _draw_player(pose: String, foot: Vector2, flip: bool, tint := Color.WHITE, zoom := PX, outfit := "") -> void:
+	Art.stand(self, "p_%s_%s" % [rules.opts.outfit if outfit == "" else outfit, pose], foot, flip, zoom, tint)
+
+
+func _draw_hero() -> void:
+	var pose := _hero_pose()
+	var p := at(Vector2(rules.x, rules.feet))
+	var flip := rules.face < 0
+	var tr := rules.tier()
+	if tr > 0:                  # 連擊越高殘影越長
+		for i in range(mini(trail.size() - 1, 2 + tr * 2), 1, -2):
+			_draw_player(pose, at(trail[i]), flip, [Art.C_GOLD, Art.C_GOLD, Art.C_MOB, Art.C_HURT][mini(i / 2 - 1, 3)])
+	if rules.has(Data.R.DRONE):
+		Art.mid(self, "tiny_%d" % (int(t * 5.0) % 2), at(Vector2(rules.x - rules.face * 54.0, rules.feet - 54.0 + sin(t * 5.0) * 6.0)), flip)
+	var dry: bool = rules.ammo < Data.GUNS[rules.gun].cost
+	var um := "um_off_" if dry and not rules.grounded and not rules.gliding else "um_%s_" % rules.gun
+	if rules.grounded:          # 站著的時候收起來拿在手上
+		Art.stand(self, um + "0", p + Vector2(rules.face * 27, 0))
+	else:
+		Art.stand(self, um + ("2" if open > 0.45 or rules.gliding else ("1" if open > 0.05 else "0")), p + Vector2(0, 33), flip)
+	if rules.safe <= 0 or pose.begins_with("dying") or (rules.tick / 4) % 2 == 0:
+		var hot := rules.hot()
+		_draw_player(pose, p, flip, Art.C_GOLD if (tr > 0 or hot) and rules.tick / 3 % 2 == 0 else Color.WHITE)
+	if muzzle > 0.0 and rules.gun != "laser":
+		Art.stand(self, "flash_%d" % (0 if muzzle > 0.5 else 1), p + Vector2(0, 54))
+	if screen == Screen.TITLE:
+		return
+	# 彈藥就在公主頭上，眼睛不用離開她
+	var x := sin(t * 70.0) * 5.0 * empty_t
+	var few := rules.ammo <= 2
+	var off := dry and int(t * 10.0) % 2 == 0
+	var n := rules.max_ammo
+	Art.pips(self, p + Vector2(x, -84), n, n if off else rules.ammo, 9.0 if n <= 10 else 6.0, 12, Art.C_HURT if off else (Art.C_MOB if few else Art.C_GOLD), 14)
+	if rules.combo >= 2 and rules.near_item.is_empty():
+		var y := -96.0 - (15.0 if n > 14 else 0.0) - Art.snap(combo_pop * 9.0)
+		outlined(str(rules.combo), p + Vector2(0, y), Art.C_TEXT if tr == 0 else Art.C_GOLD, 36 if tr < 2 else 72)
+		if tr < 3:              # 離下一段還差幾隻
+			var a: int = 0 if tr == 0 else Data.COMBO[tr - 1]
+			var share: float = float(rules.combo - a) / (Data.COMBO[tr] - a)
+			var bar := (p + Vector2(-30, y + 6.0)).snapped(Vector2(PX, PX))
+			Art.box(self, Rect2(bar - Vector2(3, 3), Vector2(66, 12)), Art.C_BG)
+			Art.box(self, Rect2(bar, Vector2(60, 6)), Art.C_OFF)
+			Art.box(self, Rect2(bar, Vector2(Art.snap(60.0 * share), 6)), Art.C_GEM)
+	if rules.graze > 0:
+		Art.box(self, Rect2((p + Vector2(-36, 9)).snapped(Vector2(PX, PX)), Vector2(72, 6)), Art.C_OFF)
+		Art.box(self, Rect2((p + Vector2(-36, 9)).snapped(Vector2(PX, PX)), Vector2(Art.snap(72.0 * rules.graze / 28.0), 6)), Art.C_GEM)
+	if not rules.near_item.is_empty():
+		_item_label(rules.near_item, p)
+
+
+func _item_label(it: Dictionary, p: Vector2) -> void:
+	var y := p.y - 180.0
+	var q := Vector2(at(Vector2(it.x, 0)).x, y)
+	outlined(item_name(it), q, Art.C_GOLD)
+	if it.kind == "gun":
+		outlined("附 1 血" if it.bonus == "heal" else "附子彈 +2", q + Vector2(0, -42), Art.C_TEXT)
+	var can: bool = rules.gems >= it.price
+	var word := "免費" if it.price == 0 else "%d 寶石" % it.price
+	outlined(word, q + Vector2(0, 42), Art.C_GEM if can else Art.C_MOB)
+
+
+## 兩側的牆、最上面的磚帶；畫面比較寬的時候外面補滿磚
+func _draw_walls() -> void:
+	var a := "t%d_" % area_now
+	var cy := rules.cam + (scroll * 1.0 if rules.boss != null else 0.0)
+	var r0 := int(floorf(cy / TILE)) - 1
+	var out := ceili(side / TILE) + 2 if side > 0.0 else 0
+	for r in range(r0, r0 + int((H - band) / TILE) + 6):
+		var y := Art.snap(top + r * TILE - cy)
+		var v := posmod(r, 2)
+		Art.put(self, a + "wall_l%d" % v, Vector2(0, y))
+		Art.put(self, a + "wall_r%d" % v, Vector2(W - TILE, y))
+		for i in out:
+			Art.put(self, a + "brick", Vector2(-TILE * (i + 1), y))
+			Art.put(self, a + "brick", Vector2(W + TILE * i, y))
+	for c in range(-out - 1, 31 + out):
+		for r in ceili((top + 60.0) / TILE):
+			Art.put(self, a + "brick", Vector2(c * TILE, top - TILE * (r + 1)))
+
+
+## 結局：牠把吃掉的東西吐出來，縮成小小一隻
+func _draw_ending() -> void:
+	var foot := at(Vector2(Rules.WIDTH / 2.0, rules.cam + 760.0))
+	var g := Vector2(0, foot.y)
+	for c in 14:
+		Art.tile(self, area_now, T.STONE, Vector2(WALL + c * 48.0, Art.snap(g.y)), t, c == 0, c == 13, c)
+	var drop := maxf(0.0, 1.0 - win_t / 0.7)
+	_draw_player("bounce_0" if win_t < 0.7 or int(win_t * 2.4) % 3 == 0 and win_t > 3.0 else "idle_%d" % (int(t * 3.0) % 2), foot + Vector2(-60, -700.0 * drop * drop), false, Color.WHITE, PX * 2)
+	if win_t > 0.9:
+		var k := clampf((win_t - 0.9) / 0.5, 0.0, 1.0)
+		var hop := absf(sin(win_t * 7.0)) * 24.0 if win_t > 2.6 else 0.0
+		Art.stand(self, "tiny_%d" % (int(t * 4.0) % 2), foot + Vector2(84, -500.0 * (1.0 - k) * (1.0 - k) - hop), true, PX * 2)
+	for i in 22:                # 吐出來的寶石一直掉
+		var y := fposmod(win_t * (240.0 + i % 5 * 40.0) - i * 90.0, foot.y - top)
+		if win_t * 300.0 > i * 60.0:
+			Art.gem(self, Vector2(WALL + fmod(i * 131.0, Rules.WIDTH), top + y), t, i)
+	if win_t > 1.7:
+		outlined("牠只是肚子餓。", Vector2(W / 2.0, foot.y - 330.0), Art.C_TEXT, 72)
+	if win_t > 3.0:
+		outlined("公主回到地面了", Vector2(W / 2.0, foot.y - 270.0), Art.C_GOLD)
+
+
+# ---------- 給瀏覽器測試用 ----------
+
+## 網址外殼打開 debug 才會送：現在的狀態，讓自動測試知道畫面上發生什麼
+func _tell_host() -> void:
+	js.state = JSON.stringify({"screen": screen, "phase": rules.phase, "paused": paused, "tick": rules.tick, "hp": rules.hp, "floor": rules.floor_n(), "stage": rules.stage_name(), "x": rules.x, "feet": rules.feet, "vy": rules.vy,
+		"ammo": rules.ammo, "combo": rules.combo, "gems": rules.gems, "boss": rules.boss != null, "frozen": rules.frozen, "resting": rules.resting, "gun": rules.gun, "fps": Engine.get_frames_per_second(), "mem": Performance.get_monitor(Performance.MEMORY_STATIC),
+		"objs": Performance.get_monitor(Performance.OBJECT_COUNT), "nodes": Performance.get_monitor(Performance.OBJECT_NODE_COUNT), "buttons": ui.where(), "runs": save.runs, "goal": _bot_goal()})
+
+
+func _bot_goal() -> Array:
+	if not bool(js.pilot) or rules.phase != Phase.PLAY:
+		return [0, false]
+	if not has_meta("pilot") or get_meta("pilot").r != rules:
+		set_meta("pilot", Bot.new(rules, "一般", "air", 3))
+	return get_meta("pilot").act()
+
+
+func _capture() -> void:
+	frame += 1
+	var every := int(auto.get("every", "6"))
+	if frame % every == 0 and frame >= int(auto.get("from", "0")):
+		var n := frame / every
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("%s/%05d.png" % [auto.shots, n])
+	if frame >= int(auto.get("max", "600")):
+		get_tree().quit()
