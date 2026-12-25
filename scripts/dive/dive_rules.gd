@@ -927,6 +927,11 @@ func _foes() -> void:
 				f.y = f.oy + sin(f.t * 0.2) * 3.0
 		if not f.gone:
 			_touch(f)
+		if not f.gone and f.kind != F.BOMB:         # 側洞是安全的地方，怪進不去
+			for a in alcoves:
+				if f.x > a.x0 - 14.0 and f.x < a.x1 + 14.0 and f.y > a.y0 - 30.0 and f.y < a.floor + 10.0:
+					f.gone = true
+					events.append({"id": "poof", "x": f.x, "y": f.y})
 	foes = foes.filter(func(f): return not f.gone)
 
 

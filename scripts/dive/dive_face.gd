@@ -37,6 +37,9 @@ static func chase(v) -> void:
 				maw = lerpf(6.0, 26.0, k)
 		b.Mode.LUNGE:
 			maw = 34.0 if b.t < 17 else 2.0
+		b.Mode.BITE:
+			maw = 0.0 if b.t <= b.BITE_HOLD + 4 else 10.0
+			jit = 1.0 if b.t < b.BITE_HOLD and b.t % 4 < 2 else 0.0
 		b.Mode.TONGUE:
 			maw = 20.0
 		b.Mode.INHALE:
@@ -228,6 +231,24 @@ static func boss(v) -> void:
 			var c := Vector2(x + cx * PX, y + 29.0 * PX)
 			var look: Vector2 = v.at(Vector2(r.x, r.feet)) - c
 			Art.mid(v, "beast_pupil_thin" if st == "mad" else "beast_pupil", c + Vector2(clampf(look.x * 0.06, -24.0, 24.0), clampf(look.y * 0.02, -15.0, 3.0)))
+	if not b.claw.is_empty():
+		var left: bool = b.claw.side == 0
+		var k: int = b.claw.t
+		var out := 0.0          # 爪子伸出牆多遠
+		if k < b.CLAW_TELL:
+			out = 44.0 + (6.0 if k % 6 < 3 else 0.0)
+			for i in 3:
+				var ax := X0 + (30.0 + i * 54.0 if left else Data.WIDTH - 30.0 - i * 54.0)
+				if k / 6 % 2 == 0:
+					Art.stand(v, "arrow", Vector2(ax, y - 60.0), false, PX * 2)
+		else:
+			out = b.CLAW_FAR + 20.0 if k < b.CLAW_TELL + 16 else lerpf(b.CLAW_FAR + 20.0, -40.0, clampf((k - b.CLAW_TELL - 16) / 16.0, 0.0, 1.0))
+		var rise: float = clampf((k - b.CLAW_TELL) / 14.0, 0.0, 1.0)
+		var cy: float = y - 90.0 - rise * 300.0
+		for i in (3 if k >= b.CLAW_TELL else 1):
+			var s := Art.size("beast_claw_1") * PX
+			var px: float = X0 + out - s.x if left else X0 + Data.WIDTH - out
+			Art.put(v, "beast_claw_1", Vector2(px, cy + i * 96.0), PX, not left)
 	for g in b.gears:
 		Art.mid(v, "gear_%d" % (int(v.t * 12.0) % 2), Vector2(X0 + g[0], y - 21.0))
 	# 指給人看：閉嘴踩哪裡都行、張嘴時眼睛可以踩

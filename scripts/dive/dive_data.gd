@@ -50,7 +50,7 @@ const FOE_H := 18.0             # 站在平台上的怪，中心離地多高
 ## cost 幾發、every 幾拍一次、recoil 開槍後的下墜速度（負的＝往上頂）
 const GUNS := {
 	"gun": {"name": "機槍傘", "say": ["一發一發", "最穩"], "cost": 1, "every": 7, "recoil": 0.7},
-	"scatter": {"name": "散彈傘", "say": ["一次六發", "把你往上頂"], "cost": 2, "every": 17, "recoil": -6.4},
+	"scatter": {"name": "散彈傘", "say": ["一次六發", "把你往上頂"], "cost": 2, "every": 17, "recoil": -3.4},
 	"laser": {"name": "雷射傘", "say": ["貫穿整條", "用 3 發"], "cost": 3, "every": 22, "recoil": -7.0},
 	"burst": {"name": "連發傘", "say": ["一按三連發", "用 2 發"], "cost": 2, "every": 15, "recoil": 0.2},
 	"swing": {"name": "甩傘", "say": ["往你移動的", "方向斜射"], "cost": 1, "every": 5, "recoil": 2.2},
@@ -156,7 +156,7 @@ const UNLOCKS := [
 ]
 const HARD_MAX := 5             # 通關後塔長高，最多幾級
 
-enum Cause { BITE, TONGUE, RUBBLE, FOE, SPIKE, ORB, BOSS, FLAME }
+enum Cause { BITE, TONGUE, RUBBLE, FOE, SPIKE, ORB, BOSS, FLAME, CLAW }
 ## 死因和下次怎麼辦
 const WHY := {
 	Cause.BITE: ["被吃塔怪咬到了！", "停太久牠就追上來，打倒怪會讓牠後退"],
@@ -165,6 +165,7 @@ const WHY := {
 	Cause.SPIKE: ["踩到尖刺平台了！", "往下射兩發就會碎"],
 	Cause.ORB: ["被砲彈打到了！", "大砲變黃就是要開火了"],
 	Cause.BOSS: ["掉進吃塔怪嘴裡了！", "牠張嘴時往裡面射，不要踩進去"],
+	Cause.CLAW: ["被大爪子掃到了！", "一直躲在牆邊，牠就會伸爪子過來"],
 	Cause.FLAME: ["被火柱燒到了！", "冒煙的地方等一下會噴火"],
 }
 

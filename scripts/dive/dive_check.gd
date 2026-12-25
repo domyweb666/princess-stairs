@@ -17,6 +17,8 @@ func _init() -> void:
 		return
 	if a[0] == "sim":
 		print(sim(a[1], a[2], int(a[3]), kv))
+	if a[0] == "boss":
+		print(boss(int(a[1]), a[2], int(a[3]), int(kv.get("hp", 4))))
 	if a[0] == "trace":
 		for i in int(a[3]):
 			var r := run_one(a[1], a[2], i + int(kv.get("from", 0)), kv)
@@ -60,6 +62,42 @@ static func run_one(skill: String, how: String, s: int, kv: Dictionary) -> Rules
 			r.set_meta("stuck", "%d 種子 %d 樓 %d x %d grounded %s frozen %s rest %s beast %s %s y%d feet%d stun%d 首領%s 下面%s" % [r.tick, s, r.floor_n(), r.x, r.grounded, r.frozen, r.resting, r.beast.Mode.keys()[r.beast.mode], r.beast.move, r.beast.y, r.feet, r.beast.stun, r.boss != null, range(3).map(func(k): return r.rows.get(roundi(r.feet / 48.0) + k, []))])
 			break
 	return r
+
+
+## 只打首領。打法：左 右（貼牆不開槍）、射（站中間一直射）、按（貼左牆一直射）、或四種手感
+static func boss(area: int, how: String, n: int, hp: int) -> String:
+	var win := 0
+	var sec := []
+	var hurt := []
+	var why := {}
+	for i in n:
+		var r := Rules.new(i, {"first": false, "outfit": "blue", "hard": 0})
+		r.stage = area * 3 + 2
+		r.hp = hp
+		r.max_hp = hp
+		r.rows.clear()
+		r.foes.clear()
+		r.alcoves.clear()
+		r.grounded = false
+		r.start_boss()
+		var bot := Bot.new(r, how, "air", i) if Bot.SKILL.has(how) else null
+		while r.boss != null and r.phase == Rules.Phase.PLAY and r.tick < 60 * 240:
+			match how:
+				"左": r.step(-1, false)
+				"右": r.step(1, false)
+				"射": r.step(signi(int(Rules.WIDTH / 2.0 - r.x) / 20), true)
+				"按": r.step(-1, true)
+				_:
+					var a := bot.act()
+					r.step(a[0], a[1])
+		if r.phase != Rules.Phase.DEAD:
+			win += 1
+			sec.append(r.tick / 60)
+		hurt.append(r.hits.size())
+		for h in r.hits:
+			var k: String = Rules.Cause.keys()[h.cause]
+			why[k] = why.get(k, 0) + 1
+	return "首領%d %s：贏 %d/%d，%s 秒，受傷中位 %s %s" % [area + 1, how, win, n, mid(sec), mid(hurt), why]
 
 
 static func mid(a: Array) -> float:

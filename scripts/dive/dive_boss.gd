@@ -12,7 +12,7 @@ enum Mode { ENTER, SHUT, TELL, OPEN, DIZZY, DYING }
 const VIEW := 1000.0             # 臉離畫面上緣多遠
 const M0 := 168.0               # 嘴的左右邊界
 const M1 := 504.0
-const HP := [120, 240, 480]
+const HP := [110, 190, 460]
 const NAMES := ["吃塔怪", "吃鐘的吃塔怪", "吞火的吃塔怪"]
 
 var y := 0.0
@@ -35,6 +35,12 @@ var pillars: Array = []         # 火柱：[x, 第幾拍噴]
 var gears: Array = []           # 第二區：閉嘴時在臉上滾的齒輪 [x, dir]
 var shots_left := 0
 var age := 0
+var edge := 0                   # 公主貼在同一邊多久了
+var edge_side := -1
+var claw := {}                  # 躲在牆邊太久，爪子從那面牆掃過來：{side, t}
+const CLAW_TELL := 46
+const CLAW_FAR := 176.0
+const CLAW_HIGH := 470.0
 
 
 func begin(r) -> void:
@@ -68,7 +74,7 @@ func step(r) -> void:
 				_go(Mode.SHUT)
 		Mode.SHUT:
 			if t == 1 and area == 1 and round_n > 0:
-				gears = [[40.0, 1]] if not angry() else [[40.0, 1], [Data.WIDTH - 40.0, -1]]
+				gears = [[40.0, 1]] if r.x > Data.WIDTH / 2.0 else [[Data.WIDTH - 40.0, -1]]   # 從離她遠的那邊滾出來
 			if t > (150 if not angry() else 110) or stomps >= 3 and t > 30:
 				_choose(r)
 		Mode.TELL:
@@ -95,6 +101,7 @@ func step(r) -> void:
 			if t > 170:
 				r.end_boss()
 			return
+	_claw(r)
 	_gears(r)
 	_pillars(r)
 	_helpers(r)
@@ -119,7 +126,7 @@ func _open(r) -> void:
 	eyes = [true, true]
 	tongue = 0.0
 	tongue_hit = false
-	shots_left = [2, 3, 3][area] + (1 if angry() else 0)
+	shots_left = [2, 2, 3][area] + (1 if angry() else 0)
 	pillars.clear()
 	_go(Mode.OPEN)
 	r.events.append({"id": "boss_open"})
@@ -137,7 +144,7 @@ func _attack(r) -> void:
 		"fan":
 			if t % 44 == 16 and shots_left > 0:
 				shots_left -= 1
-				var n := 3 if area == 0 or not angry() else 5
+				var n := 3 if area < 2 or not angry() else 5
 				var base := clampf((r.x - Data.WIDTH / 2.0) * 0.013, -3.0, 3.0)
 				for i in n:
 					r._bolt("rubble" if area < 2 else "fire", Data.WIDTH / 2.0, y - 6.0, base + (i - (n - 1) / 2.0) * (3.1 if n == 3 else 2.3), -13.6, 0.155)
@@ -187,9 +194,35 @@ func _pillars(r) -> void:
 	pillars = pillars.filter(func(p): return age - p[1] < 34)
 
 
+## 一直貼著同一面牆，牠就伸爪子過去掃
+func _claw(r) -> void:
+	if not claw.is_empty():
+		claw.t += 1
+		if claw.t == CLAW_TELL:
+			r.events.append({"id": "claw", "x": 60.0 if claw.side == 0 else Data.WIDTH - 60.0, "y": y - 160.0})
+		var near: float = r.x if claw.side == 0 else Data.WIDTH - r.x
+		if claw.t >= CLAW_TELL and claw.t < CLAW_TELL + 16 and near < CLAW_FAR and r.feet > y - CLAW_HIGH and r.safe <= 0:
+			r._hurt(Cause.CLAW)
+			r.vx = 9.0 if claw.side == 0 else -9.0
+			r.shove = 14
+		if claw.t > CLAW_TELL + 34:
+			claw = {}
+		return
+	var side := 0 if r.x < 150.0 else (1 if r.x > Data.WIDTH - 150.0 else -1)
+	if side < 0 or side != edge_side:
+		edge = maxi(0, edge - 4) if side < 0 else 0
+		edge_side = side if side >= 0 else edge_side
+		return
+	edge += 1
+	if edge > 150 and mode in [Mode.SHUT, Mode.TELL, Mode.OPEN]:
+		claw = {"side": side, "t": 0}
+		edge = 0
+		r.events.append({"id": "claw_tell", "x": 30.0 if side == 0 else Data.WIDTH - 30.0, "y": r.feet})
+
+
 func _gears(r) -> void:
 	for g in gears:
-		g[0] += g[1] * 3.6
+		g[0] += g[1] * (3.2 if not angry() else 4.2)
 		if g[0] < 34.0 or g[0] > Data.WIDTH - 34.0:
 			g[1] = -g[1]
 		if absf(r.x - g[0]) < 32.0 and r.feet > y - 44.0 and r.safe <= 0:
@@ -239,7 +272,7 @@ func _touch(r) -> void:
 	if open:
 		if eyes[side]:
 			eyes[side] = false
-			_damage(r, 5.0 * r.power(), "eye")
+			_damage(r, 8.0 * r.power(), "eye")
 			r.events.append({"id": "eye", "x": 84.0 if side == 0 else Data.WIDTH - 84.0, "y": y})
 			_streak(r)
 			if not eyes[0] and not eyes[1] and mode == Mode.OPEN:
@@ -253,7 +286,7 @@ func _touch(r) -> void:
 			r.shove = 20
 			r.events.append({"id": "boss_fling", "x": r.x, "y": y, "dir": 1 if side == 0 else -1})
 		return
-	_damage(r, 3.0 * r.power() if mode == Mode.DIZZY else 2.0 * r.power(), "stomp")
+	_damage(r, 3.0 * r.power() if mode == Mode.DIZZY else 0.5, "stomp")
 	r.events.append({"id": "boss_stomp", "x": r.x, "y": y})
 	_streak(r)
 
@@ -290,6 +323,7 @@ func _damage(r, dmg: float, _how: String) -> void:
 	suck = 0.0
 	tongue = 0.0
 	pillars.clear()
+	claw = {}
 	gears.clear()
 	r.bolts.clear()
 	_go(Mode.DYING)

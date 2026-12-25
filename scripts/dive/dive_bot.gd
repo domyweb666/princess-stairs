@@ -305,10 +305,16 @@ func _fight(seen: Array) -> void:
 				goal = Rules.WIDTH / 2.0 + rng.randf_range(-70.0, 70.0)
 				fire = b.mouth(r.x) and r.vy > 0.0
 		_:
-			goal = 90.0 if r.x < Rules.WIDTH / 2.0 else Rules.WIDTH - 90.0
+			goal = clampf(r.x, 200.0, Rules.WIDTH - 200.0) if b.mode == b.Mode.SHUT and b.t < 90 else (90.0 if r.x < Rules.WIDTH / 2.0 else Rules.WIDTH - 90.0)
 			fire = b.mode == b.Mode.DIZZY and r.ammo > 1
 			if b.mode == b.Mode.TELL and high < 200.0:
 				fire = b.mouth(r.x)
+	if not b.claw.is_empty() and b.claw.t > react and heed:
+		var far := Rules.WIDTH - 90.0 if b.claw.side == 0 else 90.0
+		if absf(goal - far) > 400.0 or goal < 200.0 and b.claw.side == 0 or goal > Rules.WIDTH - 200.0 and b.claw.side == 1:
+			goal = far if b.mode == b.Mode.OPEN else (260.0 if b.claw.side == 0 else Rules.WIDTH - 260.0)
+	if b.claw.is_empty():
+		heed = rng.randf() < maxf(wise, 0.5)
 	if rng.randf() < wise:
 		for p in b.pillars:
 			if absf(goal - p[0]) < 60.0:

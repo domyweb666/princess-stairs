@@ -6,13 +6,14 @@ const Data := preload("res://scripts/dive/dive_data.gd")
 const F := Data.F
 const Cause := Data.Cause
 
-enum Mode { SLEEP, CHASE, TELL, LUNGE, BACK, TONGUE, SPIT, INHALE, STUN, WAKE, BLOCKED, DIVE, AWAY }
+enum Mode { SLEEP, CHASE, TELL, LUNGE, BACK, TONGUE, SPIT, INHALE, STUN, WAKE, BLOCKED, DIVE, AWAY, BITE }
 
 const TELL := {"lunge": 48, "tongue": 54, "spit": 50, "inhale": 34}      # 預告幾拍
 const LOCK := 16                # 舌頭最後幾拍鎖定不動
 const LUNGE_SPEED := 17.0
 const LUNGE_FAR := 340.0
 const TONGUE_W := 25.0
+const BITE_HOLD := 9            # 咬住停幾拍
 
 var y := 0.0
 var mode: int = Mode.SLEEP
@@ -34,11 +35,12 @@ var pain := 0                   # 痛的表情還有幾拍
 var chew := 0
 var still := 0                  # 公主停著多久了
 var low_feet := 0.0
+var bite_y := 0.0
 var near := false               # 這招出手時離公主夠近，躲過才算數
 
 
 func active() -> bool:
-	return not mode in [Mode.SLEEP, Mode.WAKE, Mode.BLOCKED, Mode.DIVE, Mode.AWAY]
+	return not mode in [Mode.SLEEP, Mode.WAKE, Mode.BLOCKED, Mode.DIVE, Mode.AWAY, Mode.BITE]
 
 
 ## 給畫面用的心情
@@ -51,7 +53,7 @@ func mood() -> String:
 		return "calm"
 	if mode == Mode.WAKE:
 		return "wide"
-	if mode in [Mode.TELL, Mode.LUNGE]:
+	if mode in [Mode.TELL, Mode.LUNGE, Mode.BITE]:
 		return "mad" if anger > 60.0 else "angry"
 	if anger > 66.0:
 		return "mad"
@@ -94,6 +96,16 @@ func step(r) -> void:
 		Mode.DIVE:
 			if t > 70 and r.feet > low_feet + 620.0:
 				r.start_boss()
+			return
+		Mode.BITE:
+			if t <= BITE_HOLD:
+				y = bite_y
+			else:
+				y = lerpf(y, r.cam + leash - 230.0, 0.13)
+			if t > 46:
+				mode = Mode.CHASE
+				t = 0
+				slack = maxf(0.0, r.cam + leash - y)
 			return
 		Mode.AWAY:
 			if r.feet > low_feet + 480.0 or t > 260 and low_feet < 1e11:
@@ -306,16 +318,15 @@ func _bite(r) -> void:
 	if r.feet - r.HEAD >= y or r.safe > 0 or r.phase != r.Phase.PLAY:
 		return
 	r._hurt(Cause.BITE)
-	var hot_mode := mode
 	_calm()
 	anger = maxf(0.0, anger - 40.0)
-	chew = 40
-	slack = 270.0
-	y = minf(y, r.cam + leash) - 200.0
-	if hot_mode == Mode.TELL or hot_mode == Mode.LUNGE:
-		cool = 260
+	cool = 260
 	if r.phase != r.Phase.PLAY:
 		return
+	mode = Mode.BITE            # 嘴合在她頭上停一下，再慢慢縮回去
+	t = 0
+	bite_y = r.feet - r.HEAD + 34.0
+	y = bite_y
 	# 嘴一合把腳下的地板咬穿，人往下掉
 	var row := roundi(r.feet / Data.CELL)
 	for dx in [-Data.CELL, 0.0, Data.CELL]:
