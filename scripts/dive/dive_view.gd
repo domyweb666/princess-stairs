@@ -773,7 +773,7 @@ func _effects() -> void:
 				sound.play("swallow")
 			"dodge":
 				if rules.boss == null and rules.tick - close_at > 40 and not rules.beast.grazing:
-					pop("閃過！", p + Vector2(0, -130), Art.C_GEM)
+					pop("閃過！", p + Vector2(0, 96), Art.C_GEM)
 				sound.play("dodge")
 			"poke":
 				_burst(p, Art.C_TEXT, 5, 300)
@@ -863,12 +863,13 @@ func _effects() -> void:
 			"eye":
 				_flash(0.09, true)
 				_burst(p, Art.C_GOLD, 20, 700, 3)
-				pop("戳到眼睛！", p + Vector2(0, -110), Art.C_GOLD)
+				pop("戳到眼睛！", Vector2(Rules.WIDTH / 2.0, rules.boss.y + 180.0), Art.C_GOLD)      # 寫在牠下巴，不蓋住公主和連擊數
 				shake(0.6)
 				_stop(0.09)
 				sound.play("eye")
 			"boss_dizzy":
-				pop("牠暈了！隨便打", Vector2(Rules.WIDTH / 2.0, rules.boss.y - 180.0), Art.C_GOLD)
+				pops = pops.filter(func(q): return q.s != "戳到眼睛！")
+				pop("牠暈了！隨便打", Vector2(Rules.WIDTH / 2.0, rules.boss.y + 180.0), Art.C_GOLD)
 				sound.play("swallow")
 			"boss_boom":        # 最後一下：整個畫面炸開
 				for i in 4:

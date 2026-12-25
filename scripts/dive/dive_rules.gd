@@ -1072,7 +1072,9 @@ func _foes() -> void:
 			F.JELLY:
 				f.y = f.oy + sin(f.t * 0.06) * 8.0
 				if boss != null:
-					f.x = clampf(f.x + f.dir * 1.6, 30.0, WIDTH - 30.0)
+					f.x += f.dir * 1.6
+					if f.x < 30.0 or f.x > WIDTH - 30.0:     # 碰到牆就折回來，不要全擠在牆邊
+						f.dir = 1 if f.x < 30.0 else -1
 			F.BAT:
 				f.x += f.dir * 3.2
 				if f.x < 26.0 or f.x > WIDTH - 26.0 or absf(f.x - f.ox) > 150.0:

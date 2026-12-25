@@ -13,7 +13,7 @@ const BOUNCE := 15.4           # 踩在臉上彈多高：重力變大以後，�
 const VIEW := 1000.0             # 臉離畫面上緣多遠
 const M0 := 168.0               # 嘴的左右邊界
 const M1 := 504.0
-const HP := [170, 400, 940]
+const HP := [170, 400, 980]
 const NAMES := ["吃塔怪", "吃鐘的吃塔怪", "吞火的吃塔怪"]
 
 var y := 0.0
@@ -90,7 +90,7 @@ func step(r) -> void:
 				hot_t = 0
 			if t == 1 and area == 1 and angry():
 				gears = [[40.0, 1]] if r.x > Data.WIDTH / 2.0 else [[Data.WIDTH - 40.0, -1]]   # 從離她遠的那邊滾出來
-			if t > (88 if not angry() else 62) or stomps >= 3 and t > 22:
+			if t > (88 if not angry() else 62 - area * 8) or stomps >= 3 and t > 22:
 				_choose(r)
 		Mode.TELL:
 			if t >= (38 if not angry() else 34):
@@ -302,9 +302,10 @@ func _helpers(r) -> void:
 		r._spawn(F.BALLOON, Vector2(r.rng.randf_range(90.0, Data.WIDTH - 90.0), y - 10.0))
 	if age % (300 - area * 30) == 150 and r.foes.size() < 6:
 		for s in [40.0, Data.WIDTH - 40.0]:
-			if r.foes.any(func(o): return absf(o.x - s) < 70.0):
+			var h: float = r.rng.randf_range(r.cam + 430.0, y - 260.0)
+			if r.foes.any(func(o): return absf(o.y - h) < 70.0 and absf(o.x - s) < 220.0):      # 不疊在一起
 				continue
-			var f = r._spawn(F.JELLY if area < 2 or r.rng.randf() < 0.6 else F.BAT, Vector2(s, r.rng.randf_range(r.cam + 430.0, y - 260.0)))
+			var f = r._spawn(F.JELLY if area < 2 or r.rng.randf() < 0.6 else F.BAT, Vector2(s, h))
 			f.dir = 1 if s < 100.0 else -1
 
 
