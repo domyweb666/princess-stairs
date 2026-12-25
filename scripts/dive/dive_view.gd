@@ -816,6 +816,13 @@ func _effects() -> void:
 			"deny":
 				pop("寶石不夠", p + Vector2(0, -170), Art.C_MOB)
 				sound.play("deny")
+			"flow":
+				var fl: Array = Data.FLOWS[e.path][e.lv - 1]
+				_say(fl[0], "%s %d 件：%s" % [e.path, Data.FLOW_AT[e.lv - 1], fl[1]])
+				sound.play("tier", e.lv)
+			"shield":
+				pop("護身符擋住了", p + Vector2(0, -130), Art.C_GOLD)
+				sound.play("clang")
 			"piggy":
 				pop("撲滿 +%d" % e.n, p + Vector2(0, -130), Art.C_GEM)
 			"boss_soon":
@@ -1642,11 +1649,15 @@ func _bot_goal() -> Array:
 func _capture() -> void:
 	frame += 1
 	var every := int(auto.get("every", "6"))
+	if frame == int(auto.get("pause", "-1")):     # 檢查暫停畫面
+		set_paused(true)
 	var seen := true
 	match auto.get("only", ""):     # 只拍某一種動作
 		"bite": seen = rules.beast.mode == rules.beast.Mode.BITE
 		"claw": seen = rules.boss != null and not rules.boss.claw.is_empty()
 		"win": seen = rules.phase == Phase.WIN
+		"cards": seen = rules.phase == Phase.CARDS and card_t > 0.3
+		"say": seen = banner_t > 0.0 and banner[1] != ""
 		"dying": seen = rules.boss != null and rules.boss.mode == rules.boss.Mode.DYING
 	if frame % every == 0 and seen and frame >= int(auto.get("from", "0")):
 		var n := frame / every

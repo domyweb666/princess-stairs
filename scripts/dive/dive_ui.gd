@@ -366,9 +366,9 @@ func _payout() -> void:
 	if not view.rules.resting and view.rules.boss == null:       # 還在掉：一行小字就好
 		var one := "%d 連擊  +%d" % [p.n, p.gems]
 		if p.tier >= 2:
-			one += "  彈匣 +1"
-		if p.tier >= 3:
 			one += "  +1 血"
+		if p.tier >= 3:
+			one += "  彈匣 +1"
 		_text(one, W / 2, _on_face(), C_GOLD, 36, 0, true)
 		return
 	var y: float = view.top + 170.0
@@ -377,9 +377,9 @@ func _payout() -> void:
 		y += 87.0
 	var s := "+%d" % p.gems
 	if p.tier >= 2:
-		s += "  子彈上限 +1"
-	if p.tier >= 3:
 		s += "  +1 血"
+	if p.tier >= 3:
+		s += "  子彈上限 +1"
 	var w := text_w(s) + 33.0
 	Art.put(self, "gem", Vector2(W / 2 - w / 2.0, y + 9.0))
 	_text(s, W / 2 - w / 2.0 + 33.0, y, C_GOLD, 36, -1, true)
@@ -453,6 +453,21 @@ func _cards() -> void:
 	var head := Rect2(W / 2 - 210.0, card(0).position.y - 93.0, 420.0, 66.0)
 	draw_rect(head, C_BG)
 	_text("打倒牠了！挑一個寶物" if r.cards_from == "boss" else "挑一個寶物帶走", W / 2, head.position.y + 9.0, C_GOLD, 36, 0, true)
+	# 哪幾張拿了會湊齊流派：寫在上面，選之前就看得到會啟動什麼
+	var soon: Array = []
+	for i in r.cards.size():
+		var c: int = r.cards[i]
+		if view.picked >= 0 and view.picked != i or c == Data.R.APPLE or r.has(c) or not r.opts.flow:
+			continue
+		var p: String = Data.RELICS[c].path
+		var at: int = Data.FLOW_AT.find(r.path_n(p) + 1)
+		var line := "%s %d 件：%s" % [p, r.path_n(p) + 1, Data.FLOWS[p][at][1]] if at >= 0 else ""
+		if line != "" and not line in soon:
+			soon.append(line)
+	for i in soon.size():
+		var ly := head.position.y - 54.0 * (soon.size() - i)
+		draw_rect(Rect2(MARGIN - 12.0, ly, W - MARGIN * 2 + 24.0, 51.0), C_BG)
+		_text(soon[i], W / 2, ly + 3.0, C_TEXT, 36, 0, true)
 	for i in r.cards.size():
 		if view.picked >= 0 and view.picked != i:
 			continue
@@ -470,8 +485,15 @@ func _cards() -> void:
 		var lines: Array = one.say
 		for n in lines.size():
 			_text(lines[n], cx, b.position.y + 168.0 + tall + n * 42.0)
-		if tall > 0.0:
+		# 這張是哪一路、拿了以後湊到幾件。剛好啟動流派的用金色
+		var id: int = r.cards[i]
+		var had: int = r.path_n(one.path)
+		var now: int = had if id == Data.R.APPLE or r.has(id) else had + 1
+		if id == Data.R.APPLE or not r.opts.flow:
 			_text(one.path, cx, b.end.y - 48.0, Art.C_STONE)
+		else:
+			var lit: bool = now > had and now in Data.FLOW_AT
+			_text("%s %d/%d" % [one.path, mini(now, Data.FLOW_AT[1]), Data.FLOW_AT[1]], cx, b.end.y - 48.0, C_GOLD if lit else Art.C_STONE)
 
 
 # ---------- 標題 ----------
@@ -623,6 +645,13 @@ func _pause() -> void:
 	var y := safe_top + 48.0 + maxf(0.0, H - 1280.0) * 0.22
 	_text("暫停", W / 2, y, C_TEXT, 72)
 	_text("第 %s 關  %d 樓  %s" % [r.stage_name(), r.floor_n(), Data.GUNS[r.gun].name], W / 2, y + 93.0, C_DIM)
+	var on: Array = []
+	for p in Data.PATHS:
+		if r.flows[p] > 0:
+			on.append(Data.FLOWS[p][r.flows[p] - 1][0])
+	if not on.is_empty():       # 已經啟動的流派
+		_text(" ".join(on), W / 2, y + 141.0, C_GOLD)
+		y += 45.0
 	var box := Rect2(MARGIN, y + 153.0, W - MARGIN * 2, 276)
 	_box(box, C_LOW)
 	if r.relics.is_empty():

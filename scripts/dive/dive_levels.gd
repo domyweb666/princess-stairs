@@ -907,7 +907,7 @@ static func _loose(map: Array, rng: RandomNumberGenerator) -> Array:
 				j += 1
 			var n := j - i
 			if n >= 4:
-				var keep := 0 if rng.randf() < 0.6 else rng.randi_range(2, 3)
+				var keep := 0 if rng.randf() < Data.LEDGE_NONE else rng.randi_range(2, 3)
 				var at := i if i == 0 else (j - keep if j == COLS else i + (n - keep) / 2)
 				var mid := ""
 				for c in range(i, j):

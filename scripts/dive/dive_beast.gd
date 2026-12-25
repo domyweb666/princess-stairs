@@ -287,6 +287,8 @@ func _eat(r) -> void:
 			stun = maxi(stun, 70)
 			cough = 420
 			_calm()
+			r.ammo = mini(r.max_ammo, r.ammo + Data.CHILI_AMMO)
+			r._spill(f.x, y + 20.0, 5)
 			r.events.append({"id": "chili", "x": f.x, "y": y})
 		else:
 			anger = minf(100.0, anger + 1.3 + r.stage * 0.16)

@@ -30,7 +30,7 @@ func _init() -> void:
 
 
 static func run_one(skill: String, how: String, s: int, kv: Dictionary) -> Rules:
-	var o := {"first": kv.has("first"), "outfit": kv.get("outfit", "blue"), "hard": int(kv.get("hard", 0))}
+	var o := {"first": kv.has("first"), "outfit": kv.get("outfit", "blue"), "hard": int(kv.get("hard", 0)), "flow": not kv.has("noflow")}
 	if kv.has("all"):
 		o.guns = Data.GUNS.keys()
 		o.relics = Data.RELICS.keys()
@@ -48,9 +48,10 @@ static func run_one(skill: String, how: String, s: int, kv: Dictionary) -> Rules
 	var bot := Bot.new(r, skill, how, s + 1000)
 	var mark := 0.0
 	var mark_t := 0
-	while r.phase != Rules.Phase.DEAD and r.phase != Rules.Phase.WIN and r.tick < 60 * 1500:
+	var most := int(kv.get("stages", 99))
+	while r.phase != Rules.Phase.DEAD and r.phase != Rules.Phase.WIN and r.tick < 60 * 1500 and r.stage < most:
 		if r.phase == Rules.Phase.CARDS:
-			r.choose((s + r.relics.size()) % r.cards.size())
+			r.choose(pick_card(r, s, kv))
 			continue
 		var a := bot.act()
 		r.step(a[0], a[1])
@@ -64,6 +65,27 @@ static func run_one(skill: String, how: String, s: int, kv: Dictionary) -> Rules
 			r.set_meta("stuck", "%d 種子 %d 樓 %d x %d grounded %s frozen %s rest %s beast %s %s y%d feet%d stun%d 首領%s 下面%s" % [r.tick, s, r.floor_n(), r.x, r.grounded, r.frozen, r.resting, r.beast.Mode.keys()[r.beast.mode], r.beast.move, r.beast.y, r.feet, r.beast.stun, r.boss != null, range(3).map(func(k): return r.rows.get(roundi(r.feet / 48.0) + k, []))])
 			break
 	return r
+
+
+## 選哪張卡。focus=踩：有那一路就拿；build=1：拿手上最多的那一路（跟著流派走）；都沒有就輪流拿
+static func pick_card(r: Rules, s: int, kv: Dictionary) -> int:
+	var pick := (s + r.relics.size()) % r.cards.size()
+	var best := 0
+	for i in r.cards.size():
+		var c: int = r.cards[i]
+		if c == Data.R.APPLE:
+			continue
+		var p: String = Data.RELICS[c].path
+		var v := 0
+		if kv.has("focus"):
+			v = 1 if p == kv.focus else 0
+		elif kv.has("build"):
+			var n := r.path_n(p)
+			v = n + 1 if n < 3 and not r.has(c) else 0
+		if v > best:
+			best = v
+			pick = i
+	return pick
 
 
 ## 手感和預告：起步、反向、煞車、每一招從預告到打到幾拍

@@ -21,7 +21,7 @@ const FEEL := {
 	"step_off": 5.0,            # 走出平台邊緣，一開始就掉這麼快
 	"pound": 13.0,              # 掉到這麼快，腳下的磚直接撞破，不會被擋住
 	"pound_keep": 0.72,         # 撞破磚以後剩下的速度
-	"hp": 4, "hp_cap": 6, "safe": 75, "ammo": 8, "ammo_cap": 22,
+	"hp": 4, "hp_cap": 6, "safe": 75, "ammo": 8, "ammo_cap": 14,
 	"hero_line": 468.0, "look": 9.0,    # 公主在畫面多高；掉越快鏡頭越往下看
 }
 const TOP := [14.0, 15.6, 17.4, 22.0]   # 沒連擊、一段、二段、流星，各自的最快下墜速度
@@ -31,6 +31,8 @@ const COMBO := [4, 12, 28]      # 空中連續打倒幾隻，子彈變強、掉�
 const COMBO_GEMS := [10, 25, 50]
 const RUSH := 170               # 流星：連擊到頂的 2.8 秒，什麼都撞得破
 const RUSH_AGAIN := 34          # 流星結束後要再連幾隻才有下一次
+const STOMP_AMMO := 3            # 踩怪補幾發。落地才補滿：不落地，子彈就會越用越少
+const LEDGE_NONE := 0.0         # 長石板整條換成磚的機率；其他時候留 2 到 3 格可以站，讓人隨時有地方落地
 const BOOST := 34               # 驚險逃掉之後，衝刺幾拍
 const BOOST_ADD := 4.0
 
@@ -101,11 +103,31 @@ const RELICS := {
 	R.CANDLE: {"name": "刺蝟披風", "icon": "candle", "path": "受傷", "say": ["受傷後無敵", "多一倍時間", "還能撞死怪"]},
 	R.HEART: {"name": "大愛心", "icon": "bigheart", "path": "受傷", "say": ["血量上限", "多 1 格", "再補 1 血"], "many": true},
 	R.APPLE: {"name": "草莓蛋糕", "icon": "apple", "path": "受傷", "say": ["補 3 血"], "many": true},
-	R.CHILI: {"name": "辣椒醬", "icon": "chili", "path": "怪獸", "say": ["牠吃到怪", "就會嗆到", "停下來"]},
+	R.CHILI: {"name": "辣椒醬", "icon": "chili", "path": "怪獸", "say": ["牠吃到怪", "就會嗆到", "補你 3 發"]},
 	R.DANGER: {"name": "玩火", "icon": "danger", "path": "怪獸", "say": ["離怪獸很近", "傷害兩倍", "寶石兩倍"]},
 	R.DODGE: {"name": "驚險", "icon": "dodge", "path": "怪獸", "say": ["躲過牠的招", "子彈補滿", "牠會愣住"]},
 	R.ECHO: {"name": "以牙還牙", "icon": "echo", "path": "怪獸", "say": ["打倒怪時", "怪獸後退", "多一倍"]},
 }
+
+## 流派：同一路的寶物湊到 2 件、3 件，各啟動一個效果。吃掉就沒了的草莓蛋糕不算，重複拿的只算一件
+const PATHS := ["踩", "射", "空中", "寶石", "受傷", "怪獸"]
+const FLOW_AT := [2, 3]
+const FLOWS := {
+	"踩": [["踩得穩", "踩怪補 5 發"], ["踩不停", "踩怪補滿子彈"]],
+	"射": [["回收彈殼", "每射死 3 隻補 1 發"], ["快槍手", "每射死 2 隻補 1 發，開槍更快"]],
+	"空中": [["滯空", "落地後連擊留一半"], ["長尾流星", "流星久一半，結束補滿子彈"]],
+	"寶石": [["識貨", "寶石多三成"], ["寶石心", "每撿 80 顆寶石補 1 血"]],
+	"受傷": [["背水一戰", "剩 1 血時傷害兩倍"], ["護身符", "每一關擋一次傷害"]],
+	"怪獸": [["逗牠玩", "驚險逃掉補 1 血，多 2 連擊"], ["虎口拔牙", "驚險逃掉變 1.5 秒流星"]],
+}
+const FLOW_STOMP := [3, 5, 99]  # 踩怪補幾發：沒流派、踩 2 件、踩 3 件
+const FLOW_SHOT := [0, 3, 2]    # 射死幾隻補 1 發
+const FLOW_KEEP := 12           # 空中 2 件：落地後連擊留一半，最多留這麼多
+const FLOW_GEMS := 80           # 寶石 3 件：撿幾顆補 1 血
+const FLOW_CLOSE := 1           # 怪獸 2 件：每幾次驚險補 1 血
+const CHILI_AMMO := 3           # 辣椒醬：牠嗆到的時候補幾發
+const FLOW_RUSH := 90           # 怪獸 3 件：驚險逃掉的小流星幾拍
+const CARD_LEAN := 3            # 已經在走的路，選卡時出現的機會是幾倍
 
 # ---------- 衣服（八種規則） ----------
 const OUTFITS := {
@@ -160,14 +182,15 @@ const GOODS := {
 # ---------- 局外解鎖：寶石一路累加，過門檻就解開 ----------
 const START_GUNS := ["gun", "scatter", "burst"]
 const START_RELICS := [R.SPREAD, R.CHAIN, R.BLAST, R.HIGHB, R.AIRSTEP, R.RELOAD, R.HEART, R.APPLE, R.ECHO, R.CASING, R.PAIN, R.CHILI]
+## 2026-12-25 門檻乘 3：加速以後一局撿 2000 到 4700 顆，原本的門檻三四局就全解開了
 const UNLOCKS := [
-	[80, "gun", "swing"], [180, "relic", R.BIGMAG], [300, "outfit", "bunny"], [440, "relic", R.GLIDE],
-	[600, "gun", "laser"], [780, "relic", R.MAGNET], [980, "outfit", "frog"], [1200, "relic", R.GEMSHOT],
-	[1440, "gun", "boom"], [1700, "relic", R.FOCUS], [1980, "relic", R.GRAZE], [2280, "outfit", "santa"],
-	[2600, "relic", R.SPIKEBOOT], [2950, "gun", "flame"], [3300, "relic", R.DANGER], [3700, "relic", R.FORK],
-	[4100, "outfit", "bee"], [4550, "relic", R.RICO], [5000, "gun", "bomb"], [5500, "relic", R.DODGE],
-	[6000, "outfit", "witch"], [6600, "relic", R.PIGGY], [7200, "relic", R.CANDLE], [7900, "relic", R.SHARDS],
-	[8700, "outfit", "ice"], [9600, "relic", R.DRONE], [11000, "outfit", "gold"],
+	[240, "gun", "swing"], [540, "relic", R.BIGMAG], [900, "outfit", "bunny"], [1320, "relic", R.GLIDE],
+	[1800, "gun", "laser"], [2340, "relic", R.MAGNET], [2940, "outfit", "frog"], [3600, "relic", R.GEMSHOT],
+	[4320, "gun", "boom"], [5100, "relic", R.FOCUS], [5940, "relic", R.GRAZE], [6840, "outfit", "santa"],
+	[7800, "relic", R.SPIKEBOOT], [8850, "gun", "flame"], [9900, "relic", R.DANGER], [11100, "relic", R.FORK],
+	[12300, "outfit", "bee"], [13650, "relic", R.RICO], [15000, "gun", "bomb"], [16500, "relic", R.DODGE],
+	[18000, "outfit", "witch"], [19800, "relic", R.PIGGY], [21600, "relic", R.CANDLE], [23700, "relic", R.SHARDS],
+	[26100, "outfit", "ice"], [28800, "relic", R.DRONE], [33000, "outfit", "gold"],
 ]
 const HARD_MAX := 5             # 通關後塔長高，最多幾級
 

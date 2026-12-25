@@ -148,6 +148,10 @@ var boss: Boss = null
 var boss_wait := false
 var shove := 0
 var air_stomps := 0            # 這次離地踩了幾隻
+var flows := {}                 # 每一路的流派等級：0、1（2 件）、2（3 件）
+var shot_n := 0                 # 射死幾隻（射的流派用）
+var shield := 0                 # 這一關還能擋幾次傷害
+var tiny_rush := false               # 驚險換來的小流星，不算進連擊的流星
 
 var relics: Array = []
 var cards: Array = []
@@ -157,14 +161,16 @@ var got := 0
 var best_combo := 0
 var kills := 0
 var hits: Array = []
-var stat := {"shots": 0, "stomps": 0, "shot_kills": 0, "lands": 0, "ammo_out": 0, "eaten": 0, "dodge": 0, "bombs": 0, "bosses": 0, "bought": 0, "gem_n": 0}
+var stat := {"shots": 0, "stomps": 0, "shot_kills": 0, "lands": 0, "ammo_out": 0, "eaten": 0, "dodge": 0, "bombs": 0, "bosses": 0, "bought": 0, "gem_n": 0, "air": 0, "dry": 0, "pays": 0, "paid": 0}
 var gap_t := 0                  # 多久沒事發生（檢查節奏用）
 var gap_max := 0
 var last_y := 0.0
 
 
 func _init(run_seed: int, o := {}) -> void:
-	opts = {"first": false, "outfit": "blue", "hard": 0, "guns": Data.START_GUNS, "relics": Data.START_RELICS}
+	opts = {"first": false, "outfit": "blue", "hard": 0, "guns": Data.START_GUNS, "relics": Data.START_RELICS, "flow": true}
+	for p in Data.PATHS:
+		flows[p] = 0
 	opts.merge(o, true)
 	rng.seed = run_seed
 	max_hp = int(FEEL.hp)
@@ -266,6 +272,30 @@ func has(r: int) -> bool:
 	return r in relics
 
 
+## 這一路手上有幾件（重複拿的只算一件）
+func path_n(p: String) -> int:
+	var seen := {}
+	for r in relics:
+		if Data.RELICS[r].path == p:
+			seen[r] = true
+	return seen.size()
+
+
+## 拿到寶物後重算流派，升級了就通知畫面
+func _reflow() -> void:
+	if not opts.flow:
+		return
+	for p in Data.PATHS:
+		var n := path_n(p)
+		var lv := 2 if n >= Data.FLOW_AT[1] else (1 if n >= Data.FLOW_AT[0] else 0)
+		if lv > flows[p]:
+			flows[p] = lv
+			stat["流" + p] = lv
+			events.append({"id": "flow", "path": p, "lv": lv, "x": x, "y": feet})
+			if p == "受傷" and lv >= 2:
+				shield = 1
+
+
 func count(r: int) -> int:
 	return relics.count(r)
 
@@ -287,7 +317,7 @@ func gap() -> float:
 
 
 func hot() -> bool:
-	return has(R.DANGER) and boss == null and beast.active() and gap() < 210.0
+	return has(R.DANGER) and boss == null and beast.active() and gap() < 250.0
 
 
 func can_spike() -> bool:
@@ -523,6 +553,10 @@ func step(dir: int, fire: bool) -> void:
 	_bubble()
 	_walk(dir)
 	_trigger(fire, pressed)
+	if not grounded and not frozen and boss == null:      # 量測用：在空中多久、其中多久沒子彈
+		stat.air += 1
+		if ammo < int(Data.GUNS[gun].cost):
+			stat.dry += 1
 	var was_y := feet
 	_fall()
 	moved = feet - was_y
@@ -663,7 +697,7 @@ func _trigger(fire: bool, pressed: bool) -> void:
 # ---------- 開槍 ----------
 
 func power() -> int:
-	return (2 if tier() >= 1 else 1) * (2 if hot() else 1)
+	return (2 if tier() >= 1 else 1) * (2 if hot() else 1) * (2 if flows["受傷"] >= 1 and hp == 1 else 1)
 
 
 func _fire(cost: int) -> void:
@@ -671,7 +705,7 @@ func _fire(cost: int) -> void:
 	var tr := tier()
 	ammo -= cost
 	stat.shots += 1
-	cool = maxi(3, roundi(g.every * Data.FIRE[tr]))
+	cool = maxi(3, roundi(g.every * Data.FIRE[tr] * (0.85 if flows["射"] >= 2 else 1.0)))
 	var d := power()
 	var muzzle := feet + 12.0
 	var last := has(R.FOCUS) and ammo < cost
@@ -877,7 +911,8 @@ func _pound(row: int) -> bool:
 
 ## 連到頂：變流星
 func _rush_on() -> void:
-	rush = Data.RUSH
+	tiny_rush = false
+	rush = Data.RUSH * 3 / 2 if flows["空中"] >= 2 else Data.RUSH
 	rush_from = 0
 	safe = maxi(safe, 2)
 	vy = maxf(vy, 12.0)
@@ -889,11 +924,16 @@ func _rush_on() -> void:
 func _rush_over() -> void:
 	rush = 0
 	safe = maxi(safe, 24)
+	if tiny_rush:                    # 小流星結束：不動連擊離下一次流星的距離
+		tiny_rush = false
+		events.append({"id": "rush_over", "x": x, "y": feet})
+		return
+	if flows["空中"] >= 2:
+		_refill()
 	rush_from = combo
 	rush_at = combo + Data.RUSH_AGAIN
 	beast.cool = mini(beast.cool, 24)       # 爽完馬上換牠
 	beast.relief = 0
-	_refill()
 	events.append({"id": "rush_over", "x": x, "y": feet})
 
 
@@ -925,9 +965,19 @@ func near_miss() -> void:
 	if not grounded:
 		vy = maxf(vy, 9.0)
 	_refill()
-	var up := _add_combo(2)
+	var tease: bool = flows["怪獸"] >= 1
+	var up := _add_combo(4 if tease else 2)
 	events.append({"id": "close", "x": x, "y": feet, "combo": combo, "tier": tier(), "up": up})
 	_spill(x, feet - 30.0, 3)
+	if tease and int(stat.close) % Data.FLOW_CLOSE == 0:
+		_heal(1)
+	if flows["怪獸"] >= 2 and rush == 0 and boss == null and Data.FLOW_RUSH > 0:
+		tiny_rush = true
+		rush = Data.FLOW_RUSH
+		safe = maxi(safe, 2)
+		vy = maxf(vy, 12.0)
+		stat.mini = stat.get("mini", 0) + 1
+		events.append({"id": "rush", "x": x, "y": feet})
 
 
 func _refill() -> void:
@@ -978,7 +1028,8 @@ func _leave_ground() -> void:
 func _pay() -> void:
 	var n := combo
 	var tr := pay_tier()
-	combo = Data.COMBO[0] if n >= Data.COMBO[1] else 0      # 連得夠長，落地只降一檔，不會整個冷掉
+	combo = mini(n / 2, Data.FLOW_KEEP) if flows["空中"] >= 1 else 0     # 落地就歸零：要子彈還是要連擊，只能選一個
+	tiny_rush = false
 	rush = 0
 	rush_from = 0
 	rush_at = Data.COMBO[2]
@@ -986,11 +1037,13 @@ func _pay() -> void:
 	grazed = false
 	if n < 3:
 		return
+	stat.pays += 1
+	stat.paid += n
 	var c: int = 3 if tr == 0 else Data.COMBO_GEMS[tr - 1]
 	if tr >= 2:
-		_more_ammo(1, true)
-	if tr >= 3:
 		_heal(1)
+	if tr >= 3:
+		_more_ammo(1, true)
 	events.append({"id": "pay", "n": n, "gems": _earn(c), "tier": tr, "x": x, "y": feet})
 
 
@@ -1229,7 +1282,8 @@ func _stomp(f: Foe, red: bool) -> void:
 	vy = bounce()
 	jump_hold = held            # 按著踩到怪：先彈起來，到頂點再接著射
 	volley = 0
-	_refill()
+	ammo = mini(max_ammo, ammo + int(Data.FLOW_STOMP[flows["踩"]]))
+	air_steps = 1
 	if red and opts.outfit == "bee":
 		ammo = maxi(0, ammo - 3)
 	elif red:
@@ -1318,6 +1372,10 @@ func _kill(f: Foe, how: String) -> void:
 	var up := _add_combo(1)
 	if how != "stomp":
 		stat.shot_kills += 1
+		shot_n += 1
+		var per: int = Data.FLOW_SHOT[flows["射"]]
+		if per > 0 and shot_n % per == 0 and ammo < max_ammo:
+			ammo += 1
 	events.append({"id": "kill", "kind": f.kind, "x": f.x, "y": f.y, "how": how, "combo": combo, "tier": tier(), "up": up})
 	_spill(f.x, f.y, (int(Data.FOES[f.kind].gems) + (1 if has(R.MAGNET) else 0)) * (2 if hot() else 1))
 	if boss == null:
@@ -1336,6 +1394,11 @@ func _spill(cx: float, cy: float, n: int) -> void:
 
 func _hurt(cause: int, f: Foe = null) -> void:
 	if safe > 0 or smash():
+		return
+	if shield > 0:              # 護身符：這一下不算
+		shield = 0
+		safe = int(FEEL.safe)
+		events.append({"id": "shield", "x": x, "y": feet})
 		return
 	boost = 0
 	hp -= 1
@@ -1596,7 +1659,11 @@ func _coins() -> void:
 		return
 	var before: int = stat.gem_n
 	stat.gem_n += n
-	_earn(n)
+	_earn(n + (stat.gem_n * 3 / 10 - before * 3 / 10 if flows["寶石"] >= 1 else 0))
+	if flows["寶石"] >= 2:
+		for i in stat.gem_n / Data.FLOW_GEMS - before / Data.FLOW_GEMS:
+			if hp < max_hp:
+				_heal(1)
 	if has(R.RELOAD) and not grounded:
 		var add: int = stat.gem_n / 4 - before / 4
 		if add > 0 and ammo < max_ammo:
@@ -1705,6 +1772,8 @@ func _leave(to: String) -> void:
 	grounded = false
 	_leave_ground()
 	route = to
+	if flows["受傷"] >= 2:
+		shield = 1
 	if to == "boss":
 		boss_wait = true
 		beast.dive(self)
@@ -1807,16 +1876,33 @@ func _open_cards(from: String) -> void:
 	elif stage % Data.PER_AREA == Data.PER_AREA - 1:     # 下面就是首領，先喘口氣
 		_heal(1)
 	while cards.size() < n and not pool.is_empty():
-		var r: int = pool.pop_at(rng.randi_range(0, pool.size() - 1))
-		cards.append(r)
+		cards.append(pool.pop_at(_lean(pool)))
 	if cards.is_empty():
 		cards.append(R.APPLE)
 	events.append({"id": "cards"})
 
 
+## 從池子裡抽一張：已經拿了一兩件、還沒湊滿的那一路，機會多幾倍
+func _lean(pool: Array) -> int:
+	var w: Array = []
+	var sum := 0
+	for r in pool:
+		var n := path_n(Data.RELICS[r].path)
+		var one: int = Data.CARD_LEAN if opts.flow and r != R.APPLE and n >= 1 and n < Data.FLOW_AT[1] else 1
+		w.append(one)
+		sum += one
+	var at := rng.randi_range(0, sum - 1)
+	for i in w.size():
+		at -= w[i]
+		if at < 0:
+			return i
+	return 0
+
+
 func _gain(r: int) -> void:
 	if r != R.APPLE:
 		relics.append(r)
+		_reflow()
 	match r:
 		R.APPLE: _heal(3)
 		R.HEART: _grow_hp()

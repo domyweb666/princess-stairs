@@ -25,6 +25,8 @@
 
 改 `testflight_notes.txt` 的測試說明，提交，然後跑 `bash tools/ios/publish.sh "這版改了什麼" tf-1`。標籤下一版用 tf-2，不能重複。
 
+吃塔怪在 `claude/dive-tension` 分支，改跑 `bash tools/ios/publish_dive.sh "這版改了什麼" tf-8`。這個分支的 iPhone 版打開就是吃塔怪（`export_presets.cfg` 的 `custom_features="dive"`），拿掉那行就變回原本的遊戲。
+
 不要直接 `git push`：這台電腦的歷史裡有不能公開的音檔，發布腳本只會放打包要用的檔案，音檔先加密。`AUDIO_KEY` 是解音檔的密碼，已經放好了。
 
 版號在 `export_presets.cfg` 的 `short_version`。

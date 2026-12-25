@@ -1,6 +1,6 @@
 extends RefCounted
 ## 模擬玩家：只看幾拍以前的畫面，照簡單規則左右移動和開槍。只信方向，不信絕對樓層。
-## 打法 safe 有地就落、air 能留在空中就不落地、never 只射封死的地板。
+## 打法 safe 有地就落、air 能留在空中就不落地、mix 子彈快沒了才落地、never 只射封死的地板。
 
 const Rules := preload("res://scripts/dive/dive_rules.gd")
 const Data := Rules.Data
@@ -204,7 +204,7 @@ func _imagine(at: float, press: bool, seen: Array) -> float:
 					dead[i] = true
 					v += (110.0 if style != "safe" else 60.0) * late
 					vy = r.bounce()
-					ammo = r.max_ammo
+					ammo = mini(r.max_ammo, ammo + Data.STOMP_AMMO)
 			elif off < 30.0 and f[0] != F.BALLOON:
 				v -= (240.0 if r.safe < k else 0.0) * late
 				dead[i] = true
@@ -227,6 +227,8 @@ func _imagine(at: float, press: bool, seen: Array) -> float:
 					T.BRICK, T.GEM_BRICK: v += 5.0
 					_:
 						if style == "air" and r.combo > 0:
+							v -= 45.0
+						elif style == "mix" and r.combo > 0 and ammo >= 3:
 							v -= 45.0
 						elif ammo < 4:
 							v += 60.0
