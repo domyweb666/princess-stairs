@@ -319,18 +319,17 @@ func _hud() -> void:
 		Art.part(self, "i_pause", Rect2(0, 0, 12, 10), b.get_center() - Vector2(18, 15))
 	# 怪獸在畫面外：上緣露一張小臉，離多遠看箭頭快慢
 	var bs := r.beast
-	if bs.active() and r.boss == null and bs.y < r.cam - 12.0 and not r.frozen:
+	if bs.active() and r.boss == null and bs.y < r.cam - 12.0 and not r.frozen and view.banner_t <= 0.0 and view.pay_t >= 0.8:
 		var id: String = "beast_icon_dizzy" if bs.stun > 0 else ("beast_icon_mad" if bs.anger > 33.0 else "beast_icon_calm")
 		var c := Vector2(W / 2.0, view.top + 24.0 + (PX if int(t * 4.0) % 2 == 0 else 0.0))
 		Art.mid(self, id, c)
-	if view.pay_t < 1.0 and r.phase == Phase.PLAY and not view.pay.is_empty() and view.banner_t <= 0.0:
+	if view.pay_t < 0.8 and r.phase == Phase.PLAY and not view.pay.is_empty() and view.banner_t <= 0.0:
 		_payout()
 	if view.banner_t > 0.0 and r.phase == Phase.PLAY:
 		var big := 72
 		var by: float = view.top + 150.0 if r.boss == null else view.top + 220.0
-		if view.banner_low:
-			big = 36            # 牙齒在畫面上：寫小字，放在最底下，不擋落點
-			by = view.H - view.band - 150.0
+		if view.banner_low:     # 牙齒在畫面上：寫在牠臉上，不擋她，也不擋下面要來的東西
+			by = _on_face() - 30.0
 		if view.banner[2]:
 			var bar := Rect2(24.0, view.top + 51.0, W - 48.0, 102.0)
 			draw_rect(bar, C_BG)
@@ -338,6 +337,11 @@ func _hud() -> void:
 			_text(view.banner[0], W / 2, bar.position.y + 6.0, C_GOLD)
 			_text(view.banner[1], W / 2, bar.position.y + 51.0)
 			return
+		if view.banner_low or view.banner[1] == "":     # 牠的牙和鐵柵也是白的：墊一塊黑底才讀得到
+			var half := _snap(text_w(view.banner[0], big) / 2.0 + 27.0)
+			var pad := Rect2(_snap(W / 2.0) - half, _snap(by) - 3.0, half * 2.0, 93.0)
+			draw_rect(pad.grow(PX), C_TEXT)
+			draw_rect(pad, C_BG)
 		_text(view.banner[0], W / 2, by, C_TEXT, big, 0, true)
 		if view.banner[1] != "":
 			_text(view.banner[1], W / 2, by + (87.0 if big == 72 else 45.0), C_GOLD, 36, 0, true)
@@ -352,8 +356,21 @@ func _boss_bar(r: Rules) -> void:
 	draw_rect(Rect2(bar.get_center().x - PX, bar.position.y, PX, bar.size.y), C_BG)
 
 
+## 牠臉上（牙齒上面）的那一行。牠還沒露臉就貼著最上面
+func _on_face() -> float:
+	return clampf(view.top + view.rules.beast.y - view.rules.cam - 126.0, view.top + 9.0, view.top + 330.0)
+
+
 func _payout() -> void:
 	var p: Dictionary = view.pay
+	if not view.rules.resting and view.rules.boss == null:       # 還在掉：一行小字就好
+		var one := "%d 連擊  +%d" % [p.n, p.gems]
+		if p.tier >= 2:
+			one += "  彈匣 +1"
+		if p.tier >= 3:
+			one += "  +1 血"
+		_text(one, W / 2, _on_face(), C_GOLD, 36, 0, true)
+		return
 	var y: float = view.top + 170.0
 	if p.tier > 0:
 		_text("%d 連擊！" % p.n, W / 2, y - (9.0 if view.pay_t < 0.08 else 0.0), C_TEXT, 72, 0, true)

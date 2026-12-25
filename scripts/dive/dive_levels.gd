@@ -33,12 +33,12 @@ const INTRO := [
 	"..............",
 	"..............",
 	# 第一次落地：連擊結帳、子彈補滿
-	"...########...",
+	"....######....",
 	"..............",
 	"..............",
 	"..............",
 	# 帶刺的擋在正中間，不射過不去
-	"#####....#####",
+	"####......####",
 	"..............",
 	"..............",
 	"......xx......",
@@ -81,6 +81,21 @@ const START := [
 	"..............",
 	"..p...oo...p..",
 	"..............",
+]
+
+# 一關的最後：一大串能踩的，衝線
+const FINISH := [
+	"...p..p..p....",
+	"......o.......",
+	".p..p..p..p...",
+	".....o.o......",
+	"...p..p..p..p.",
+	"......o.......",
+	".p..p..p..p...",
+	".....o.o......",
+	"...p..p..p....",
+	"......o.......",
+	"....p...p.....",
 ]
 
 # 樓梯間：從上面掉進來，鐵門關上，兩個洞選一個
@@ -874,6 +889,36 @@ const FORM := [
 
 
 static func pick(rng: RandomNumberGenerator, area: int, tier: int, seen: Array) -> Array:
+	return _loose(_pick(rng, area, tier, seen), rng)
+
+
+## 長長的石頭地板會逼人停下來走路：站得住的只留一小段，其他換成撞得破的磚
+static func _loose(map: Array, rng: RandomNumberGenerator) -> Array:
+	var out: Array = []
+	for line: String in map:
+		var s := line
+		var i := 0
+		while i < COLS:
+			if not s[i] in "#<>":
+				i += 1
+				continue
+			var j := i
+			while j < COLS and s[j] == s[i]:
+				j += 1
+			var n := j - i
+			if n >= 4:
+				var keep := 0 if rng.randf() < 0.6 else rng.randi_range(2, 3)
+				var at := i if i == 0 else (j - keep if j == COLS else i + (n - keep) / 2)
+				var mid := ""
+				for c in range(i, j):
+					mid += s[c] if c >= at and c < at + keep else "b"
+				s = s.substr(0, i) + mid + s.substr(j)
+			i = j
+		out.append(s)
+	return out
+
+
+static func _pick(rng: RandomNumberGenerator, area: int, tier: int, seen: Array) -> Array:
 	if rng.randf() < 0.3:
 		return _dress(_mix(rng, tier), rng, area)
 	var pool: Array = []

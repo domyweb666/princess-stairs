@@ -13,50 +13,65 @@ const WIDTH := COLS * CELL
 const FLOOR_PX := 288.0         # 幾 px 算一樓
 
 ## 手感。單位：px、一拍 1/60 秒
+## 2026-12-25 改快：煞車變短、踩怪不往上拋、連擊越高掉越快。為什麼和量到的數字在 docs/dive/4_節奏.md
 const FEEL := {
-	"gravity": 0.56, "fall_max": 13.5,
-	"run_max": 7.6, "run_acc": 1.5, "run_stop": 1.2, "turn": 2.6,
-	"jump": 11.6, "stomp": 9.2, "spring": 14.0,
+	"rise": 0.86, "gravity": 1.06,      # 往上飛和往下掉的重力
+	"run_max": 10.2, "run_acc": 2.2, "run_stop": 1.9, "turn": 4.2,
+	"jump": 12.4, "stomp": 6.0, "spring": 12.6,
+	"step_off": 5.0,            # 走出平台邊緣，一開始就掉這麼快
+	"pound": 13.0,              # 掉到這麼快，腳下的磚直接撞破，不會被擋住
+	"pound_keep": 0.72,         # 撞破磚以後剩下的速度
 	"hp": 4, "hp_cap": 6, "safe": 75, "ammo": 8, "ammo_cap": 22,
-	"hero_line": 480.0,
+	"hero_line": 468.0, "look": 9.0,    # 公主在畫面多高；掉越快鏡頭越往下看
 }
-const COMBO := [5, 12, 25]      # 空中連續打倒幾隻，子彈變強；落地結帳
+const TOP := [14.0, 15.6, 17.4, 22.0]   # 沒連擊、一段、二段、流星，各自的最快下墜速度
+const STOMP := [-3.6, -0.6, 4.6, 12.0]   # 踩到怪之後的速度：負的往上、正的繼續往下
+const FIRE := [1.0, 0.9, 0.8, 0.6]      # 開槍間隔的倍率
+const COMBO := [4, 12, 28]      # 空中連續打倒幾隻，子彈變強、掉更快；落地結帳
 const COMBO_GEMS := [10, 25, 50]
+const RUSH := 170               # 流星：連擊到頂的 2.8 秒，什麼都撞得破
+const RUSH_AGAIN := 34          # 流星結束後要再連幾隻才有下一次
+const BOOST := 34               # 驚險逃掉之後，衝刺幾拍
+const BOOST_ADD := 4.0
+
+## 打擊停頓幾秒。只有一下，不能把速度吃掉
+const STOP := {"stomp": 0.028, "kill": 0.012, "hit": 0.0, "blast": 0.03, "pay": 0.03, "balloon": 0.0, "pound": 0.016, "close": 0.1, "rush": 0.09, "crash": 0.06, "hurt": 0.11, "bite": 0.15, "swallow": 0.1, "gate": 0.04}
 
 # ---------- 怪 ----------
 ## hp、碰到會痛的半寬半高（比圖小）、踩得到的半寬、圖的一半寬（檢查用）、寶石
 const FOES := {
-	F.JELLY: {"name": "飛史萊姆", "hp": 1, "hx": 13.0, "hy": 9.0, "stomp": 42.0, "gems": 2},
-	F.BAT: {"name": "蝙蝠", "hp": 1, "hx": 13.0, "hy": 9.0, "stomp": 42.0, "gems": 2},
-	F.SLIME: {"name": "史萊姆", "hp": 1, "hx": 13.0, "hy": 10.0, "stomp": 42.0, "gems": 2},
-	F.SHELL: {"name": "頭盔史萊姆", "hp": 1, "hx": 15.0, "hy": 11.0, "stomp": 45.0, "gems": 3},
+	F.JELLY: {"name": "飛史萊姆", "hp": 1, "hx": 13.0, "hy": 9.0, "stomp": 48.0, "gems": 1},
+	F.BAT: {"name": "蝙蝠", "hp": 1, "hx": 13.0, "hy": 9.0, "stomp": 48.0, "gems": 1},
+	F.SLIME: {"name": "史萊姆", "hp": 1, "hx": 13.0, "hy": 10.0, "stomp": 48.0, "gems": 1},
+	F.SHELL: {"name": "頭盔史萊姆", "hp": 1, "hx": 15.0, "hy": 11.0, "stomp": 51.0, "gems": 3},
 	F.BALL: {"name": "刺球", "hp": 2, "hx": 18.0, "hy": 18.0, "stomp": 0.0, "gems": 3},
 	F.GHOST: {"name": "刺刺鬼", "hp": 3, "hx": 17.0, "hy": 17.0, "stomp": 0.0, "gems": 4},
-	F.BOMBS: {"name": "炸彈史萊姆", "hp": 1, "hx": 13.0, "hy": 14.0, "stomp": 44.0, "gems": 2},
+	F.BOMBS: {"name": "炸彈史萊姆", "hp": 1, "hx": 13.0, "hy": 14.0, "stomp": 50.0, "gems": 2},
 	F.GEAR: {"name": "齒輪怪", "hp": 3, "hx": 21.0, "hy": 21.0, "stomp": 0.0, "gems": 4},
-	F.CANNON: {"name": "大砲", "hp": 2, "hx": 14.0, "hy": 10.0, "stomp": 44.0, "gems": 3},
-	F.CUCKOO: {"name": "咕咕鳥", "hp": 1, "hx": 16.0, "hy": 10.0, "stomp": 48.0, "gems": 3},
-	F.LAVA: {"name": "熔岩史萊姆", "hp": 2, "hx": 18.0, "hy": 14.0, "stomp": 48.0, "gems": 3},
-	F.MINI: {"name": "小熔岩", "hp": 1, "hx": 10.0, "hy": 7.0, "stomp": 38.0, "gems": 1},
+	F.CANNON: {"name": "大砲", "hp": 2, "hx": 14.0, "hy": 10.0, "stomp": 50.0, "gems": 3},
+	F.CUCKOO: {"name": "咕咕鳥", "hp": 1, "hx": 16.0, "hy": 10.0, "stomp": 54.0, "gems": 3},
+	F.LAVA: {"name": "熔岩史萊姆", "hp": 2, "hx": 18.0, "hy": 14.0, "stomp": 54.0, "gems": 3},
+	F.MINI: {"name": "小熔岩", "hp": 1, "hx": 10.0, "hy": 7.0, "stomp": 44.0, "gems": 1},
 	F.EMBER: {"name": "火苗", "hp": 1, "hx": 13.0, "hy": 14.0, "stomp": 0.0, "gems": 2},
-	F.BALLOON: {"name": "氣球", "hp": 1, "hx": 0.0, "hy": 0.0, "stomp": 44.0, "gems": 1},
+	F.BALLOON: {"name": "氣球", "hp": 1, "hx": 0.0, "hy": 0.0, "stomp": 50.0, "gems": 1},
 	F.BOMB: {"name": "炸彈", "hp": 1, "hx": 0.0, "hy": 0.0, "stomp": 0.0, "gems": 0},
 }
 const RED := [F.BALL, F.GHOST, F.GEAR, F.EMBER]      # 帶刺帶火的，不能踩
 const HARMLESS := [F.BALLOON, F.BOMB]
+const CANNON_TELL := 40        # 大砲進畫面到開火幾拍
 const FOE_H := 18.0             # 站在平台上的怪，中心離地多高
 
 # ---------- 傘 ----------
-## cost 幾發、every 幾拍一次、recoil 開槍後的下墜速度（負的＝往上頂）
+## cost 幾發、every 幾拍一次、keep 開槍後留下幾成下墜速度、recoil 至少煞到多慢（負的＝往上頂；首領戰只看這個）
 const GUNS := {
-	"gun": {"name": "機槍傘", "say": ["一發一發", "最穩"], "cost": 1, "every": 7, "recoil": 0.7},
-	"scatter": {"name": "散彈傘", "say": ["一次六發", "把你往上頂"], "cost": 2, "every": 17, "recoil": -3.4},
-	"laser": {"name": "雷射傘", "say": ["貫穿整條", "用 3 發"], "cost": 3, "every": 22, "recoil": -7.0},
-	"burst": {"name": "連發傘", "say": ["一按三連發", "用 2 發"], "cost": 2, "every": 15, "recoil": 0.2},
-	"swing": {"name": "甩傘", "say": ["往你移動的", "方向斜射"], "cost": 1, "every": 5, "recoil": 2.2},
-	"bomb": {"name": "炸彈傘", "say": ["碰到就炸一圈", "用 3 發"], "cost": 3, "every": 18, "recoil": -4.2},
-	"boom": {"name": "迴旋傘", "say": ["會飛回來", "打得到上面"], "cost": 3, "every": 17, "recoil": 0.0},
-	"flame": {"name": "火焰傘", "say": ["短短的火", "幾乎停在空中"], "cost": 1, "every": 5, "recoil": 0.4},
+	"gun": {"name": "機槍傘", "say": ["一發一發", "最穩"], "cost": 1, "every": 7, "keep": 0.42, "recoil": 0.7},
+	"scatter": {"name": "散彈傘", "say": ["一次六發", "把你往上頂"], "cost": 2, "every": 17, "keep": 0.0, "recoil": -2.0},
+	"laser": {"name": "雷射傘", "say": ["貫穿整條", "用 3 發"], "cost": 3, "every": 22, "keep": 0.0, "recoil": -4.5},
+	"burst": {"name": "連發傘", "say": ["一按三連發", "用 2 發"], "cost": 2, "every": 15, "keep": 0.3, "recoil": 0.2},
+	"swing": {"name": "甩傘", "say": ["往你移動的", "方向斜射"], "cost": 1, "every": 5, "keep": 0.62, "recoil": 2.2},
+	"bomb": {"name": "炸彈傘", "say": ["碰到就炸一圈", "用 3 發"], "cost": 3, "every": 18, "keep": 0.0, "recoil": -3.0},
+	"boom": {"name": "迴旋傘", "say": ["會飛回來", "打得到上面"], "cost": 3, "every": 17, "keep": 0.2, "recoil": 0.0},
+	"flame": {"name": "火焰傘", "say": ["短短的火", "慢慢往下燒"], "cost": 1, "every": 5, "keep": 0.4, "recoil": 0.4},
 }
 
 # ---------- 寶物 ----------
@@ -106,17 +121,17 @@ const OUTFITS := {
 
 # ---------- 關卡 ----------
 const AREAS := ["城堡塔樓", "鐘樓機房", "熔岩深處"]
-## floors 幾樓、speed 怪獸基本速度（px/拍）、tier 用到第幾段難度的關卡、moves 怪獸會的招
+## floors 幾樓、speed 怪獸自己爬多快（px/拍，公主停下來牠就這樣逼近）、want 平常想貼到離頭頂多遠、tier 用到第幾段難度的關卡、moves 怪獸會的招
 const STAGES := [
-	{"area": 0, "floors": 14, "speed": 2.00, "tier": 0, "moves": []},
-	{"area": 0, "floors": 18, "speed": 2.25, "tier": 1, "moves": ["lunge"]},
-	{"area": 0, "floors": 20, "speed": 2.55, "tier": 2, "moves": ["lunge", "tongue"]},
-	{"area": 1, "floors": 24, "speed": 3.10, "tier": 0, "moves": ["lunge", "spit"]},
-	{"area": 1, "floors": 26, "speed": 3.50, "tier": 1, "moves": ["lunge", "tongue", "spit"]},
-	{"area": 1, "floors": 28, "speed": 3.90, "tier": 2, "moves": ["lunge", "tongue", "spit"]},
-	{"area": 2, "floors": 28, "speed": 4.25, "tier": 0, "moves": ["lunge", "tongue", "inhale"]},
-	{"area": 2, "floors": 30, "speed": 4.70, "tier": 1, "moves": ["lunge", "tongue", "spit", "inhale"]},
-	{"area": 2, "floors": 32, "speed": 5.10, "tier": 2, "moves": ["lunge", "tongue", "spit", "inhale"]},
+	{"area": 0, "floors": 30, "speed": 3.0, "want": 300.0, "tier": 0, "moves": ["lunge"]},
+	{"area": 0, "floors": 38, "speed": 3.5, "want": 285.0, "tier": 1, "moves": ["lunge", "lunge", "tongue"]},
+	{"area": 0, "floors": 44, "speed": 4.0, "want": 275.0, "tier": 2, "moves": ["lunge", "lunge", "tongue"]},
+	{"area": 1, "floors": 48, "speed": 4.5, "want": 270.0, "tier": 0, "moves": ["lunge", "lunge", "spit"]},
+	{"area": 1, "floors": 52, "speed": 5.0, "want": 260.0, "tier": 1, "moves": ["lunge", "lunge", "tongue", "spit"]},
+	{"area": 1, "floors": 54, "speed": 5.5, "want": 250.0, "tier": 2, "moves": ["lunge", "lunge", "tongue", "spit"]},
+	{"area": 2, "floors": 58, "speed": 5.9, "want": 250.0, "tier": 0, "moves": ["lunge", "lunge", "tongue", "inhale"]},
+	{"area": 2, "floors": 62, "speed": 6.3, "want": 240.0, "tier": 1, "moves": ["lunge", "lunge", "tongue", "spit", "inhale"]},
+	{"area": 2, "floors": 66, "speed": 6.8, "want": 230.0, "tier": 2, "moves": ["lunge", "lunge", "tongue", "spit", "inhale"]},
 ]
 const PER_AREA := 3
 
@@ -133,11 +148,11 @@ const ROUTES := {
 
 ## 商店賣的
 const GOODS := {
-	"heal": {"name": "補 1 血", "icon": "heart", "price": 32},
-	"apple": {"name": "補 3 血", "icon": "i_apple", "price": 75},
-	"ammo": {"name": "子彈上限 +2", "icon": "i_ammo2", "price": 36},
-	"heart": {"name": "血量上限 +1", "icon": "i_bigheart", "price": 95},
-	"relic": {"name": "", "icon": "", "price": 60},
+	"heal": {"name": "補 1 血", "icon": "heart", "price": 24},
+	"apple": {"name": "補 3 血", "icon": "i_apple", "price": 56},
+	"ammo": {"name": "子彈上限 +2", "icon": "i_ammo2", "price": 30},
+	"heart": {"name": "血量上限 +1", "icon": "i_bigheart", "price": 75},
+	"relic": {"name": "", "icon": "", "price": 48},
 	"gun": {"name": "", "icon": "", "price": 0},
 	"gems": {"name": "寶石", "icon": "chest", "price": 0},
 }
@@ -159,7 +174,7 @@ const HARD_MAX := 5             # 通關後塔長高，最多幾級
 enum Cause { BITE, TONGUE, RUBBLE, FOE, SPIKE, ORB, BOSS, FLAME, CLAW, SIDE, FIRE, PENDULUM, HOT }
 ## 死因和下次怎麼辦
 const WHY := {
-	Cause.BITE: ["被吃塔怪咬到了！", "停太久牠就追上來，打倒怪會讓牠後退"],
+	Cause.BITE: ["被吃塔怪咬到了！", "牠張大嘴就是要衝了，別煞車，往下掉"],
 	Cause.TONGUE: ["被舌頭舔到了！", "口水滴下來的那一直線要趕快離開"],
 	Cause.RUBBLE: ["被磚頭砸到了！", "紅色驚嘆號下面會掉磚頭"],
 	Cause.SPIKE: ["踩到尖刺平台了！", "往下射兩發就會碎"],

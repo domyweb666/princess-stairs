@@ -138,18 +138,20 @@ func _imagine(at: float, press: bool, seen: Array) -> float:
 	var hurt := {}
 	var teeth := b.y
 	var held := press and not r.jump_hold
+	var most := r.top()
+	var smash := r.smash()
 	for k in ahead:
 		var late := 1.0 - k * 0.012
 		if absf(at - x) > 6.0:
-			vx = move_toward(vx, 7.6 * signf(at - x), 2.0)
+			vx = move_toward(vx, Data.FEEL.run_max * signf(at - x), 2.8)
 		else:
-			vx = move_toward(vx, 0.0, 1.4)
+			vx = move_toward(vx, 0.0, 2.2)
 		x = clampf(x + vx, 15.0, Rules.WIDTH - 15.0)
 		cool -= 1
 		if held and cool <= 0 and ammo >= g.cost and vy > -3.0:
 			ammo -= g.cost
-			cool = g.every
-			vy = minf(vy, g.recoil)
+			cool = g.every * Data.FIRE[r.tier()]
+			vy = minf(vy, maxf(g.recoil, vy * g.keep)) if not r.smash() else vy
 			v -= 1.5 * g.cost
 			for i in seen.size():
 				var f: Array = seen[i]
@@ -162,15 +164,15 @@ func _imagine(at: float, press: bool, seen: Array) -> float:
 						dead[i] = true
 						v += (70.0 if style != "safe" else 40.0) * late
 					break
-		vy = minf(vy + 0.56, 13.5)
+		vy = minf(vy + (Data.FEEL.gravity if vy >= 0.0 else Data.FEEL.rise), most)
 		var was := y
 		y += vy
-		teeth += r.speed_now() if b.active() else 0.0
-		if heed and b.mode == b.Mode.LUNGE and k < 24 or heed and b.move == "lunge" and b.mode == b.Mode.TELL and k > 48 - b.t and k < 72 - b.t:
-			teeth += 17.0
+		if b.active():
+			var rush_now: bool = b.mode == b.Mode.LUNGE or b.move == "lunge" and b.mode == b.Mode.TELL and k > b.TELL.lunge - b.t
+			teeth += 16.0 if heed and rush_now else r.speed_now() + maxf(0.0, y - r.HEAD - teeth - b.want(r)) * 0.07
 		if b.active() and y - 60.0 < teeth and r.safe < k:
 			return v - 330.0 * late
-		if heed and b.move == "tongue" and absf(x - b.aim) < 46.0 and (b.mode == b.Mode.TONGUE or k > 50 - b.t):
+		if heed and b.move == "tongue" and absf(x - b.aim) < 46.0 and (b.mode == b.Mode.TONGUE or k > 46 - b.t):
 			v -= 14.0
 		if heed:
 			for d in b.drops:
@@ -188,6 +190,11 @@ func _imagine(at: float, press: bool, seen: Array) -> float:
 				continue
 			var fx: float = f[1] + f[3] * (k + react) * wise
 			var off := absf(fx - x)
+			if smash:
+				if off < 58.0:
+					dead[i] = true
+					v += 60.0 * late
+				continue
 			if f[0] in Data.RED:
 				if off < 38.0 + sloppy * 0.3:
 					v -= (260.0 if r.safe < k else 20.0) * late
@@ -196,7 +203,7 @@ func _imagine(at: float, press: bool, seen: Array) -> float:
 				if off < 40.0:
 					dead[i] = true
 					v += (110.0 if style != "safe" else 60.0) * late
-					vy = -9.2
+					vy = r.bounce()
 					ammo = r.max_ammo
 			elif off < 30.0 and f[0] != F.BALLOON:
 				v -= (240.0 if r.safe < k else 0.0) * late
@@ -207,8 +214,11 @@ func _imagine(at: float, press: bool, seen: Array) -> float:
 				var kind := r._support(row * Rules.CELL, x)
 				if kind == T.NONE or r.tile(row, int(x / Rules.CELL)) < 0:
 					continue
-				if held and k > 6 and kind in [T.BRICK, T.GEM_BRICK]:
-					v += 10.0
+				if smash:
+					continue
+				if kind in [T.BRICK, T.GEM_BRICK, T.FRAG] and (vy >= Data.FEEL.pound or held and k > 6):
+					v += 12.0
+					vy *= Data.FEEL.pound_keep
 					continue
 				match kind:
 					T.SPIKE: v -= 240.0 * late
@@ -223,7 +233,7 @@ func _imagine(at: float, press: bool, seen: Array) -> float:
 						else:
 							v += 5.0
 				y = row * Rules.CELL
-				if b.active() and y - teeth < 170.0:
+				if b.active() and y - teeth < 230.0:
 					v -= 120.0
 				break
 	# 下面有沒有路、離怪獸多遠、剩多少子彈
@@ -324,9 +334,9 @@ func _spar(at: float, press: bool, seen: Array) -> float:
 	for k in mini(ahead + 10, 50):
 		var late := 1.0 - k * 0.012
 		if absf(at - x) > 6.0:
-			vx = move_toward(vx, 7.6 * signf(at - x), 2.0)
+			vx = move_toward(vx, Data.FEEL.run_max * signf(at - x), 2.8)
 		else:
-			vx = move_toward(vx, 0.0, 1.4)
+			vx = move_toward(vx, 0.0, 2.2)
 		x = clampf(x + vx, 15.0, Rules.WIDTH - 15.0)
 		cool -= 1
 		if press and cool <= 0 and ammo >= g.cost and vy > -3.0:
@@ -334,7 +344,7 @@ func _spar(at: float, press: bool, seen: Array) -> float:
 			cool = g.every
 			vy = minf(vy, g.recoil)
 			v += 16.0 * g.cost if (open and b.mouth(x) or b.mode == b.Mode.DIZZY) and b.y - y < 420.0 else -3.0 * g.cost
-		vy = minf(vy + 0.56, 13.5)
+		vy = minf(vy + (Data.FEEL.gravity if vy >= 0.0 else Data.FEEL.rise), 15.0)
 		y += vy
 		if y > b.y:
 			y = b.y
@@ -342,7 +352,7 @@ func _spar(at: float, press: bool, seen: Array) -> float:
 			if open and b.mouth(x):
 				return v - 300.0 * late
 			ammo = r.max_ammo
-			vy = -11.5
+			vy = -b.BOUNCE
 			if open and eyes[side]:
 				eyes[side] = false
 				v += 90.0

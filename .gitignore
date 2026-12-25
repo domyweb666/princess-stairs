@@ -8,3 +8,5 @@ art_src/音樂候選/
 .secrets/
 # 音效試聽（買來的音效不准散布原檔）
 art_src/音效候選/
+# 瀏覽器測試裝的套件
+tools/web/test/node_modules/

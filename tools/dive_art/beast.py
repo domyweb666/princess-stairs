@@ -442,12 +442,12 @@ def make():
         save(f"beast_fire_{i}", flames(i))
     for s in ("shut", "tell", "open"):
         save(f"boss_{s}", boss_top(s))
-    hot = boss_top("open")          # 第三區：嘴裡是岩漿
+    hot = boss_top("open")          # 第三區：嘴裡是黑洞，底下一池岩漿（整張塗橘會跟皮膚混在一起）
     for y in range(hot.height):
         for x in range(56, 168):
             c = at(hot, x, y)
             if c == "k":
-                dot(hot, x, y, "y" if y > 40 + 3 * math.sin(x / 5) else ("o" if y > 24 + 3 * math.sin(x / 7 + 1) else "r"))
+                dot(hot, x, y, "y" if y > 45 + 2 * math.sin(x / 5) else ("r" if y > 42 + 2 * math.sin(x / 5) else "k"))
     save("boss_open_hot", hot)
     for s in ("calm", "mad", "dizzy"):
         save(f"beast_icon_{s}", icon(s))
