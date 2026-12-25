@@ -306,10 +306,19 @@ func _add(map: Array, mirror: bool) -> int:
 				_spawn(Levels.FOES[ch], at)
 				if more > 0.0 and ch in "pvxe" and rng.randf() < more:
 					var k: int = [[F.JELLY, F.BAT, F.JELLY, F.BALL], [F.BAT, F.BALL, F.JELLY, F.GHOST], [F.GHOST, F.BALL, F.BAT, F.GHOST]][area()][rng.randi_range(0, 3)]
-					_spawn(k, Vector2(clampf(at.x + rng.randf_range(-190.0, 190.0), 40.0, WIDTH - 40.0), at.y + CELL * 0.9))
+					_extra(k, at)
 		rows[next_row] = row
 		next_row += 1
 	return first_row
+
+
+## 多擺的怪找個空位，不要疊在別隻身上
+func _extra(kind: int, near: Vector2) -> void:
+	for i in 5:
+		var p := Vector2(clampf(near.x + rng.randf_range(-230.0, 230.0), 40.0, WIDTH - 40.0), near.y + CELL * rng.randf_range(0.6, 1.4))
+		if not foes.any(func(f): return absf(f.x - p.x) < 72.0 and absf(f.y - p.y) < 66.0):
+			_spawn(kind, p)
+			return
 
 
 func _put_coin(at: Vector2) -> void:
@@ -764,7 +773,7 @@ func _pay() -> void:
 		return
 	var c: int = 3 if tr == 0 else Data.COMBO_GEMS[tr - 1]
 	if tr >= 2:
-		_more_ammo(1)
+		_more_ammo(1, true)
 	if tr >= 3:
 		_heal(1)
 	events.append({"id": "pay", "n": n, "gems": _earn(c), "tier": tr, "x": x, "y": feet})
@@ -790,13 +799,14 @@ func _heal(n: int) -> void:
 		events.append({"id": "full", "x": x, "y": feet})
 
 
-func _more_ammo(n: int) -> void:
+func _more_ammo(n: int, quiet := false) -> void:
 	if max_ammo >= int(FEEL.ammo_cap):
 		_earn(8)
 		return
 	max_ammo = mini(int(FEEL.ammo_cap), max_ammo + n)
 	ammo = mini(max_ammo, ammo + n)
-	events.append({"id": "more_ammo", "x": x, "y": feet, "n": n})
+	if not quiet:               # 連擊結帳那排字已經寫了
+		events.append({"id": "more_ammo", "x": x, "y": feet, "n": n})
 
 
 # ---------- 側洞 ----------
