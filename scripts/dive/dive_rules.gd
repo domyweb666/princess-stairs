@@ -1213,8 +1213,8 @@ func bounce() -> float:
 	if boss != null:
 		return -12.0 * (1.15 if opts.outfit == "frog" or has(R.HIGHB) else 1.0)
 	var v: float = Data.STOMP[tier()]
-	if has(R.HIGHB) and gap() > 260.0:
-		v = minf(v, -8.4)
+	if has(R.HIGHB) and gap() > 290.0:
+		v = minf(v, -6.6)
 	elif opts.outfit == "frog":
 		v = minf(v, -6.6)
 	return v

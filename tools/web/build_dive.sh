@@ -7,7 +7,7 @@ OUT="$(mkdir -p "${1:?要寫輸出資料夾}" && cd "$1" && pwd)"
 KEEP="$(mktemp)"
 cp export_presets.cfg "$KEEP"
 trap 'cp "$KEEP" export_presets.cfg; rm -f "$KEEP"' EXIT
-FILES=$(find scenes/dive.tscn scripts/dive assets/dive/atlas.png assets/dive/audio assets/fonts/Cubic_11.ttf -type f ! -name '*.import' ! -name '*.uid' ! -name 'dive_check.gd' | sort | sed 's|.*|"res://&"|' | paste -sd, )
+FILES=$(find scenes/dive.tscn scripts/dive assets/dive/atlas.png assets/dive/audio assets/fonts/Cubic_11.ttf -type f ! -name '*.import' ! -name '*.uid' ! -name 'dive_check.gd' ! -name 'dive_pace.gd' | sort | sed 's|.*|"res://&"|' | paste -sd, )
 sed "s|__FILES__|$FILES|" tools/web/dive_presets.cfg > export_presets.cfg
 "${GODOT:-godot}" --headless --export-release Dive "$OUT/index.html"
 PCK=$(stat -c%s "$OUT/index.pck"); WASM=$(stat -c%s "$OUT/index.wasm")

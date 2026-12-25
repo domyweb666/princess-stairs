@@ -679,7 +679,7 @@ func _effects() -> void:
 				_burst(p + Vector2(0, -24), Art.C_HURT, 24, 640)
 				pops.clear()
 				if rules.hp > 0:
-					call_out("最後一格血！" if rules.hp == 1 else ("被咬了！" if e.cause == Rules.Cause.BITE else "-1 血"), Art.C_TEXT, 4, 0.7)
+					call_out("最後一格血！" if rules.hp == 1 else ("被咬了！" if e.cause == Rules.Cause.BITE else "-1 血"), Art.C_TEXT, 5 if e.cause == Rules.Cause.BITE else 4, 0.5)
 				red_t = 0.34 if e.cause == Rules.Cause.BITE else 0.16
 				if e.cause == Rules.Cause.BITE:
 					_bite_bits()
@@ -1124,7 +1124,7 @@ func _draw() -> void:
 			Art.box(self, box, Art.C_HURT)
 	if not shout.is_empty() and shout.t < shout.long and screen == Screen.RUN and rules.phase == Phase.PLAY:
 		var hop := Art.snap(18.0 * maxf(0.0, 1.0 - shout.t / 0.08))
-		var under := shout.rank == 4        # 受傷的字放腳下，不跟牠的臉疊在一起
+		var under: bool = shout.rank == 5        # 被咬的字放腳下，不跟牠的臉疊在一起
 		outlined(shout.s, at(Vector2(rules.x, rules.feet)) + Vector2(0, 150.0 + hop if under else -186.0 - hop), shout.c, 72)
 	for q in pops:
 		outlined(q.s, Vector2(WALL + q.p.x, top + q.p.y - 90.0 * q.t), q.c, q.px)
