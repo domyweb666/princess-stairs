@@ -74,7 +74,7 @@ const RELICS := {
 	R.SPIKEBOOT: {"name": "鋼釘鞋", "icon": "spikeboot", "path": "踩", "say": ["有刺的也能踩", "每次離地", "可以踩一隻"]},
 	R.HIGHB: {"name": "彈簧底", "icon": "highb", "path": "踩", "say": ["踩怪彈更高", "離怪獸近時", "不會多彈"]},
 	R.CHAIN: {"name": "連環閃電", "icon": "chain", "path": "踩", "say": ["踩到一隻", "電到最近的", "另外兩隻"]},
-	R.FORK: {"name": "刀叉", "icon": "fork", "path": "踩", "say": ["每踩 12 隻", "補 1 血"]},
+	R.FORK: {"name": "刀叉", "icon": "fork", "path": "踩", "say": ["每踩 10 隻", "補 1 血"]},
 	R.AIRSTEP: {"name": "踏空者", "icon": "airstep", "path": "空中", "say": ["子彈用完", "再按一下", "空中又能跳"]},
 	R.GLIDE: {"name": "緩降傘", "icon": "glide", "path": "空中", "say": ["子彈用完後", "按住", "慢慢飄"]},
 	R.GRAZE: {"name": "蜻蜓點水", "icon": "graze", "path": "空中", "say": ["落地馬上跳", "連擊不會斷"]},

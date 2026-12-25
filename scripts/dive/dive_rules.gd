@@ -1002,7 +1002,7 @@ func _stomp(f: Foe, red: bool) -> void:
 		b2.t = 0
 		events.append({"id": "lit", "x": f.x, "y": f.y})
 	_kill(f, "stomp")
-	if has(R.FORK) and stat.stomps % 12 == 0:
+	if has(R.FORK) and stat.stomps % 10 == 0:
 		_heal(1)
 	if has(R.CHAIN):
 		_zap(f)
