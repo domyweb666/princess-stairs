@@ -9,6 +9,7 @@ boot_splash/bg_color=Color(0, 0, 0, 1)
 boot_splash/image="res://assets/ui/splash.png"
 run/main_scene="res://main.tscn"
 run/main_scene.gun="res://scenes/gun.tscn"
+run/main_scene.dive="res://scenes/dive.tscn"
 config/version="0.1.0"
 config/features=PackedStringArray("4.8", "Mobile")
 

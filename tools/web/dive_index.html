@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>公主下樓梯：吃塔怪</title>
+<meta name="claude:search" content="直式像素動作小遊戲。公主拿洋傘往下開槍，一路跳進塔底，後面有一隻吃塔怪追著咬。踩怪或落地補子彈，不落地連打會讓子彈變強。九關三區三個首領，每關三選一拿遺物，八把洋傘，可解鎖裝扮。">
+<style>
+html,body{margin:0;height:100%;background:#03050c;color:#f4f4f4;font:17px/1.6 -apple-system,"PingFang TC","Noto Sans TC",sans-serif;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#stage{position:fixed;inset:0;display:flex;justify-content:center;align-items:center}
+canvas{display:block;outline:none;touch-action:none}
+#wait{position:fixed;inset:0;background:#03050c;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:24px;text-align:center}
+#logo{width:288px;height:auto;image-rendering:pixelated}
+#wait p{margin:0;max-width:22em;color:#94b0c2}
+#bar{width:min(280px,70vw);height:12px;background:#333c57}
+#fill{height:100%;width:0;background:#ffcd75}
+#wait[hidden]{display:none}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="canvas" tabindex="0"></canvas></div>
+<div id="wait">
+<img id="logo" alt="公主下樓梯" width="192" height="73" src="data:image/png;base64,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">
+<div id="bar"><div id="fill"></div></div>
+<p id="note">正在載入，大約 __MB__ MB</p>
+</div>
+<script>
+// 遊戲跟網頁之間的窗口：是不是觸控、存檔、測試用的狀態
+{
+  const KEY = 'princess-dive-1';
+  const q = new URLSearchParams(location.search);
+  let memory = '';                                  // 瀏覽器不給存的時候，至少這次開著還記得
+  window.diveHost = {
+    touch: matchMedia('(pointer: coarse)').matches,
+    debug: q.has('debug'), pilot: q.has('pilot'), state: '',
+    load: () => { try { return localStorage.getItem(KEY) || memory; } catch (e) { return memory; } },
+    store: s => { memory = s; try { localStorage.setItem(KEY, s); } catch (e) {} }
+  };
+  addEventListener('touchstart', () => { window.diveHost.touch = true; }, {capture: true, passive: true});
+  // iPhone 要手指放開的那一刻才准出聲，切出去再回來也常常停住，所以每次碰到都叫醒一次
+  const Real = window.AudioContext || window.webkitAudioContext, made = [];
+  if (Real) {
+    const Kept = function (...a) { const c = new Real(...a); made.push(c); return c; };
+    Kept.prototype = Real.prototype;
+    window.AudioContext = Kept;
+    const wake = () => { for (const c of made) if (c.state !== 'running' && c.state !== 'closed') c.resume().catch(() => {}); };
+    for (const x of ['touchend', 'pointerup', 'mouseup', 'keydown']) addEventListener(x, wake, true);
+    document.addEventListener('visibilitychange', () => {
+      for (const c of made) if (document.hidden) c.suspend().catch(() => {}); else c.resume().catch(() => {});
+    });
+    window.diveHost.audio = () => made.map(c => c.state).join();
+  }
+}
+</script>
+<script src="index.js"></script>
+<script>
+{
+  const canvas = document.getElementById('canvas'), wait = document.getElementById('wait');
+  const note = document.getElementById('note'), fill = document.getElementById('fill');
+  // 手機鋪滿，電腦維持直式比例
+  const fit = () => {
+    const h = innerHeight, w = innerWidth / h > 0.62 ? Math.round(h * 0.5625) : innerWidth;
+    const d = Math.min(devicePixelRatio || 1, 3);       // 跟手機螢幕一樣細，像素格才會整齊
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.width = Math.round(w * d);
+    canvas.height = Math.round(h * d);
+  };
+  fit();
+  addEventListener('resize', fit);
+  document.addEventListener('touchmove', e => e.preventDefault(), {passive: false});
+  const fail = err => {
+    wait.hidden = false;
+    fill.parentNode.hidden = true;
+    note.textContent = '載入失敗，請把這行字傳給 Claude：' + (err && err.message || err);
+  };
+  try {
+    const missing = Engine.getMissingFeatures({threads: false});
+    if (missing.length) throw new Error('瀏覽器少了 ' + missing.join('、'));
+    const engine = new Engine({
+      executable: 'index', canvas, canvasResizePolicy: 0, focusCanvas: true, experimentalVK: false,
+      args: [], gdextensionLibs: [],
+      fileSizes: {'index.pck': __PCK__, 'index.wasm': __WASM__}
+    });
+    engine.startGame({onProgress: (now, all) => {
+      if (all > 0) fill.style.width = Math.min(100, now / all * 100) + '%';
+    }}).then(() => { wait.hidden = true; canvas.focus(); }, fail);
+  } catch (err) { fail(err); }
+}
+</script>
+</body>
+</html>
