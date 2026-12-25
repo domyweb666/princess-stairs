@@ -757,7 +757,7 @@ func _combo(e: Dictionary, p: Vector2) -> void:
 
 func _killed(e: Dictionary, p: Vector2) -> void:
 	var red: bool = e.kind in Data.RED
-	var c: Color = Art.C_HURT if red else (Art.C_DIM if e.kind in [F.SHELL, F.CANNON] else Art.C_MOB)
+	var c: Color = Art.C_HURT if red else (Art.C_GOLD if e.kind in [F.LAVA, F.MINI] else [Art.C_GOLD, Art.C_GRASS, Art.C_DIM][area_now])
 	_burst(p, c, 18, 680, 3)
 	puffs.append({"p": p, "r": 42.0 if e.how == "stomp" or red else 33.0, "t": 0.0})
 	_burst(p, Art.C_TEXT, 5, 420)
@@ -776,7 +776,7 @@ func _killed(e: Dictionary, p: Vector2) -> void:
 
 
 func _debris(kind: int, p: Vector2) -> void:
-	var c: Array = {T.STONE: [Art.C_GRASS, Art.C_DIM], T.BRICK: [Art.C_DIM, Art.C_STONE], T.GEM_BRICK: [Art.C_DIM, Art.C_STONE], T.SPIKE: [Art.C_MOB, Art.C_HURT],
+	var c: Array = {T.STONE: [[Art.C_GRASS, Art.C_DIM], [Art.C_DIM, Art.C_STONE], [Art.C_STONE, Art.C_MOB]][area_now], T.BRICK: [Art.C_DIM, Art.C_STONE], T.GEM_BRICK: [Art.C_DIM, Art.C_STONE], T.SPIKE: [Art.C_MOB, Art.C_HURT],
 		T.SPRING: [Art.C_GOLD, Art.C_TEXT], T.FRAG: [Art.C_DIM, Art.C_GOLD], T.HATCH: [Art.C_GOLD, Art.C_MOB]}.get(kind, [Art.C_GRASS, Art.C_OFF])
 	for i in 6:
 		_bit(p + Vector2(randf_range(-18, 18), randf_range(-14, 14)), Vector2(randf_range(-260, 260), randf_range(-120, 420)), c[i % 2], 2 + i % 2, 0.6)
@@ -952,6 +952,10 @@ func _draw_back() -> void:
 	var fast := clampf((rules.vy - 9.0) / 4.5, 0.0, 1.0)
 	if rules.boss != null:
 		fast = 1.0
+	if area_now == 2:           # 往上飄的火星
+		for i in 14:
+			var up := fposmod(H - t * (60.0 + i % 4 * 26.0) - rules.cam * 0.7 - i * 171.0, H)
+			Art.dot(self, Vector2(WALL + fmod(i * 131.0 + 20.0, W - WALL * 2) + sin(t * 1.4 + i) * 12.0, up), 6.0 if i % 3 else 9.0, Art.C_HURT if i % 2 else Art.C_PURPLE)
 	if fast > 0.0 and rules.phase == Phase.PLAY and not rules.frozen:
 		for i in int(9 * fast):
 			var x := Art.snap(WALL + fmod(i * 173.0 + 40.0, W - WALL * 2))
@@ -1258,6 +1262,14 @@ func _draw_walls() -> void:
 		for i in out:
 			Art.put(self, a + "brick", Vector2(-TILE * (i + 1), y))
 			Art.put(self, a + "brick", Vector2(W + TILE * i, y))
+	if area_now == 2:           # 岩漿沿著兩邊的牆流下來
+		for s in 2:
+			var x: float = 9.0 if s == 0 else W - 15.0
+			for i in 9:
+				var gap := i * 210.0 + s * 90.0
+				var y := fposmod(gap - cy * 1.0 + t * 130.0, 1890.0) - 200.0 + top
+				Art.box(self, Rect2(x, Art.snap(y), PX * 2, 126), Art.C_MOB)
+				Art.box(self, Rect2(x, Art.snap(y + 90.0), PX * 2, 36), Art.C_GOLD)
 	for c in range(-out - 1, 31 + out):
 		for r in ceili((top + 60.0) / TILE):
 			Art.put(self, a + "brick", Vector2(c * TILE, top - TILE * (r + 1)))

@@ -67,6 +67,23 @@ def bg(area):
                 cracks |= {(x % 240, y % 512), ((x + 1) % 240, y % 512)}
                 x += rnd2.choice([-1, 0, 1, 1]); y += rnd2.choice([0, 1, 1])
         stamp(lambda x, y: (x, y) in cracks, 1.6)
+        # 牆洞裡流下來的岩漿，暗一點，不跟前景搶
+        px = im.load()
+        for wx, wy, wh in ((34, 40, 120), (168, 170, 150), (90, 330, 130)):
+            for y in range(wh):
+                for x in range(26):
+                    edge = x in (0, 1, 24, 25) or y < 2
+                    if y < 9 and (x - 12.5) ** 2 + (y - 9) ** 2 * 1.6 > 13 ** 2:
+                        continue
+                    q = (wx + x, (wy + y) % 512)
+                    if edge:
+                        px[q] = (44, 26, 36, 255)
+                    elif y > wh - 26:       # 底下積一池
+                        px[q] = (128, 52, 44, 255) if y == wh - 26 or (x + y) % 11 == 0 else (96, 34, 42, 255)
+                    elif 8 <= x <= 17:
+                        px[q] = (120, 48, 42, 255) if (x in (10, 14) and (y // 5 + x) % 3) else (84, 30, 40, 255)
+                    else:
+                        px[q] = (16, 6, 12, 255)
     return im
 
 
@@ -145,6 +162,29 @@ def main():
     for n in [k for k in parts if k.split("_")[0] in ("beast", "boss") and "tongue" not in k and "fire" not in k and "gears" not in k]:
         parts["1" + n] = swap(parts[n], {"r": "b", "p": "n", "o": "B"})
         parts["2" + n] = swap(parts[n], {"r": "o", "p": "r", "o": "y"})
+    # 能踩的怪不用紅色系，紅的一律不能踩。每一區換一個顏色：黃、綠、灰白
+    soft = ("slime", "jelly", "bat", "shell", "bombs", "cannon", "cuckoo")
+    look = [{"o": "y", "r": "o", "y": "w"}, {"o": "l", "r": "g", "y": "w"}, {"o": "s", "r": "d", "y": "w"}]
+    for n in [k for k in parts if k.split("_")[0] in soft]:
+        src = parts[n]
+        for a in (2, 1, 0):
+            parts[(str(a) if a else "") + n] = swap(src, look[a])
+    for n in [k for k in parts if k.split("_")[0] in ("lava", "mini")]:
+        parts[n] = swap(parts[n], {"r": "o", "o": "y", "y": "w", "p": "o"})
+    for n in [k for k in parts if k.split("_")[0] == "ember"]:
+        parts[n] = swap(parts[n], {"y": "o", "o": "r", "r": "p"})
+    # 地形：機房是鐵板，熔岩區是裂縫發光的石頭
+    for n in [k for k in parts if k.startswith("t0_grass") or k.startswith("t0_frag")]:
+        flat = parts[n].copy()
+        if "grass" in n:
+            for x in range(flat.width):
+                for y in range(7):
+                    flat.putpixel((x, y), (0, 0, 0, 0))
+                if flat.getpixel((x, 8))[3]:
+                    flat.putpixel((x, 7), RGBA["w"])
+        parts["1" + n] = swap(flat, {"l": "s", "g": "d", "t": "D", "y": "w"}) if "grass" in n else parts[n]
+        rock = swap(parts[n], {"l": "s", "g": "d", "t": "D", "s": "o", "d": "r", "w": "s", "y": "s"} if "grass" in n else {"l": "s", "t": "p", "y": "o", "s": "d"})
+        parts["2" + n] = rock
     ok = set(RGBA.values())
     for n, im in parts.items():
         if n.startswith("bg_"):
