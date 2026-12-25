@@ -162,6 +162,7 @@ func new_run(go := true) -> void:
 	quiet = 0.0
 	scroll = 0.0
 	area_now = rules.area()
+	Art.skin = ["", "1", "2"][area_now]
 	steer.clear()
 	firing.clear()
 	for a in [bits, pops, rings, puffs, falls, trail, beams, zaps]:
@@ -606,6 +607,7 @@ func _effects() -> void:
 					_say("第 %s 關" % e.name, Data.ROUTES[rules.route].name)
 				if area_now != e.area:
 					area_now = e.area
+					Art.skin = ["", "1", "2"][area_now]
 				sound.music("area%d" % e.area)
 				sound.hush(false)
 				sound.play("stage")

@@ -31,6 +31,7 @@ const SHOT := [
 ]
 
 static var map := {}
+static var skin := ""          # 吃塔怪現在哪一區的顏色
 
 
 static func setup() -> void:
@@ -40,17 +41,23 @@ static func setup() -> void:
 			map[k] = Rect2(j[k][0], j[k][1], j[k][2], j[k][3])
 
 
+static func _rect(id: String) -> Rect2:
+	if skin != "" and map.has(skin + id):
+		return map[skin + id]
+	return map[id]
+
+
 static func snap(v: float) -> float:
 	return roundf(v / PX) * PX
 
 
 static func size(id: String) -> Vector2:
-	return map[id].size
+	return _rect(id).size
 
 
 ## 左上角對齊 at
 static func put(ci: CanvasItem, id: String, at: Vector2, zoom := PX, flip := false, tint := Color.WHITE) -> void:
-	var r: Rect2 = map[id]
+	var r := _rect(id)
 	var p := Vector2(snap(at.x), snap(at.y))
 	var s := r.size * zoom
 	if flip:
@@ -61,18 +68,18 @@ static func put(ci: CanvasItem, id: String, at: Vector2, zoom := PX, flip := fal
 
 ## 底邊中點對齊 foot
 static func stand(ci: CanvasItem, id: String, foot: Vector2, flip := false, zoom := PX, tint := Color.WHITE) -> void:
-	var s: Vector2 = map[id].size * zoom
+	var s: Vector2 = _rect(id).size * zoom
 	put(ci, id, foot - Vector2(s.x / 2.0, s.y), zoom, flip, tint)
 
 
 ## 正中間對齊
 static func mid(ci: CanvasItem, id: String, c: Vector2, flip := false, zoom := PX, tint := Color.WHITE) -> void:
-	put(ci, id, c - map[id].size * zoom / 2.0, zoom, flip, tint)
+	put(ci, id, c - _rect(id).size * zoom / 2.0, zoom, flip, tint)
 
 
 ## 只畫圖的一部分（圖上的格子座標）
 static func part(ci: CanvasItem, id: String, cut: Rect2, at: Vector2, zoom := PX) -> void:
-	var r: Rect2 = map[id]
+	var r := _rect(id)
 	ci.draw_texture_rect_region(SHEET, Rect2(Vector2(snap(at.x), snap(at.y)), cut.size * zoom), Rect2(r.position + cut.position, cut.size))
 
 

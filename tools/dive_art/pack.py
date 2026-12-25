@@ -141,6 +141,10 @@ def main():
                     if px[x, y][3]:
                         px[x, y] = RGBA["w"]
             parts["W" + n] = im
+    # 三區的吃塔怪顏色不一樣：吞了大鐘變藍、吞了岩漿變橘
+    for n in [k for k in parts if k.split("_")[0] in ("beast", "boss") and "tongue" not in k and "fire" not in k and "gears" not in k]:
+        parts["1" + n] = swap(parts[n], {"r": "b", "p": "n", "o": "B"})
+        parts["2" + n] = swap(parts[n], {"r": "o", "p": "r", "o": "y"})
     ok = set(RGBA.values())
     for n, im in parts.items():
         if n.startswith("bg_"):
