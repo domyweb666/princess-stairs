@@ -218,4 +218,4 @@ static func sim(skill: String, how: String, n: int, kv: Dictionary) -> String:
 		ws += "%s %d%% " % [k, roundi(100.0 * why[k] / maxi(1, hurt))]
 	var ten: Array = fl.duplicate()
 	ten.sort()
-	return "%s %s %s｜樓 %d/%d/%d 秒 %d 通關 %d%%(%d秒) 死在哪關 %s 首領 %s 連擊 %d 寶石 %d 空窗 %.1f 傷/局 %.1f\n   受傷 %s\n   %s%s" % [skill, how, kv, ten[n / 10], mid(fl), ten[n * 9 / 10], mid(sec), roundi(100.0 * wins / n), mid(winsec), many, boss, mid(bc), mid(got), mid(gp), hurt / float(n), ws, stat, "" if stuck.is_empty() else "\n   ★卡住 %d：%s" % [stuck.size(), stuck.slice(0, 3)]]
+	return "%s %s %s｜平均 %d 樓 %d/%d/%d 秒 %d 通關 %d%%(%d秒) 死在哪關 %s 首領 %s 連擊 %d 寶石 %d 空窗 %.1f 傷/局 %.1f\n   受傷 %s\n   %s%s" % [skill, how, kv, fl.reduce(func(p, q): return p + q) / n, ten[n / 10], mid(fl), ten[n * 9 / 10], mid(sec), roundi(100.0 * wins / n), mid(winsec), many, boss, mid(bc), mid(got), mid(gp), hurt / float(n), ws, stat, "" if stuck.is_empty() else "\n   ★卡住 %d：%s" % [stuck.size(), stuck.slice(0, 3)]]
