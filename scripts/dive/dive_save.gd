@@ -18,6 +18,7 @@ var music := 2                  # 0 到 3
 var sfx := 3
 var shake := 1.0
 var lefty := false
+var kept := {}                  # 玩到一半離開時先記下來，下次打開補進紀錄
 var read_only := false
 var _js: JavaScriptObject
 
@@ -50,6 +51,13 @@ func load_file() -> void:
 	lefty = d.get("lefty") == true
 	var w: Variant = d.get("worn", "blue")
 	worn = w if w is String and w in outfits() else "blue"
+	var k: Variant = d.get("kept", {})
+	if k is Dictionary and not k.is_empty():        # 上次玩到一半就被關掉
+		runs += 1
+		best = maxi(best, _num(k, "floor", 0, 99999))
+		best_combo = maxi(best_combo, _num(k, "combo", 0, 99999))
+		total += _num(k, "got", 0, 999999)
+		store()
 
 
 func _num(d: Dictionary, key: String, normal: int, most: int) -> int:
@@ -61,7 +69,7 @@ func store() -> void:
 	if read_only:
 		return
 	var s := JSON.stringify({"v": VERSION, "best": best, "best_combo": best_combo, "runs": runs, "wins": wins, "hard": hard, "hard_open": hard_open,
-		"total": total, "worn": worn, "music": music, "sfx": sfx, "shake": float(shake), "lefty": lefty})
+		"total": total, "worn": worn, "music": music, "sfx": sfx, "shake": float(shake), "lefty": lefty, "kept": kept})
 	if _js != null:
 		_js.store(s)
 		return
@@ -113,12 +121,21 @@ func next_goal() -> Array:
 	return []
 
 
+## 玩到一半被切走：先存著
+func keep(r) -> void:
+	if r.tick < 120:
+		return
+	kept = {"floor": r.floor_n(), "combo": r.best_combo, "got": r.got}
+	store()
+
+
 ## 一局結束：記紀錄、算解鎖、存檔
 func bank(r, win: bool) -> Dictionary:
 	var was := total
 	var deep: int = r.floor_n()
 	var out := {"old_best": best, "record": deep > best, "floor": deep, "got": r.got, "was": was, "new": [], "first": runs == 0}
 	runs += 1
+	kept = {}
 	best = maxi(best, deep)
 	best_combo = maxi(best_combo, r.best_combo)
 	total += r.got

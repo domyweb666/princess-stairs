@@ -120,9 +120,11 @@ func act(k: String) -> void:
 		"retry":
 			if view.screen == S.OVER and age() < 0.3:
 				return
+			view.give_up()
 			view.sound.hush(false)
 			view.new_run(true)
 		"title":
+			view.give_up()
 			view.sound.hush(false)
 			view.new_run(false)
 		"wardrobe":
@@ -281,6 +283,12 @@ func _draw() -> void:
 				_cards()
 			if view.paused:
 				_pause()
+			elif view.ready_t > 0.0:
+				_text(str(ceili(view.ready_t / view.READY * 3.0)), W / 2, view.top + 260.0, C_GOLD, 72, 0, true)
+	if view.sideways():
+		_black()
+		buttons.clear()
+		_text("把手機轉直的來玩", W / 2, H / 2 - 24.0, C_TEXT, 36)
 
 
 # ---------- 遊戲中 ----------
@@ -317,7 +325,14 @@ func _hud() -> void:
 	if view.banner_t > 0.0 and r.phase == Phase.PLAY:
 		var by: float = view.top + 150.0 if r.boss == null else view.top + 220.0
 		if r.beast.y > r.cam + 60.0 and r.boss == null:
-			by = view.top + 560.0
+			by = view.top + 690.0
+		if view.banner[2]:
+			var bar := Rect2(24.0, view.top + 51.0, W - 48.0, 102.0)
+			draw_rect(bar, C_BG)
+			draw_rect(Rect2(bar.position.x, bar.end.y, bar.size.x, PX), C_GOLD)
+			_text(view.banner[0], W / 2, bar.position.y + 6.0, C_GOLD)
+			_text(view.banner[1], W / 2, bar.position.y + 51.0)
+			return
 		_text(view.banner[0], W / 2, by, C_TEXT, 72, 0, true)
 		if view.banner[1] != "":
 			_text(view.banner[1], W / 2, by + 87.0, C_GOLD, 36, 0, true)
@@ -400,19 +415,22 @@ func _keys() -> void:
 
 func card(i: int) -> Rect2:
 	var n: int = view.rules.cards.size()
-	var top: float = view.top + 170.0
+	var foot: float = H - view.band - 30.0      # 靠下面，拇指按得到
 	if n == 4:
 		var w2 := 330.0
-		return Rect2(24.0 + (i % 2) * (w2 + 12.0), top + (i / 2) * 306.0, w2, 294)
+		return Rect2(24.0 + (i % 2) * (w2 + 12.0), _snap(foot - 600.0) + (i / 2) * 306.0, w2, 294)
 	var w := 228.0
+	var top := _snap(foot - 420.0)
 	var x0 := W / 2.0 - (n * w + (n - 1) * 9.0) / 2.0
-	return Rect2(_snap(x0 + i * (w + 9.0)), top, w, 345)
+	return Rect2(_snap(x0 + i * (w + 9.0)), top, w, 420)
 
 
 func _cards() -> void:
 	var r: Rules = view.rules
 	var k := clampf(view.card_t / 0.18, 0.0, 1.0)
-	_text("打倒牠了！挑一張" if r.cards_from == "boss" else "挑一張帶走", W / 2, view.top + 96.0, C_TEXT, 36, 0, true)
+	var head := Rect2(W / 2 - 210.0, card(0).position.y - 93.0, 420.0, 66.0)
+	draw_rect(head, C_BG)
+	_text("打倒牠了！挑一個寶物" if r.cards_from == "boss" else "挑一個寶物帶走", W / 2, head.position.y + 9.0, C_GOLD, 36, 0, true)
 	for i in r.cards.size():
 		if view.picked >= 0 and view.picked != i:
 			continue
@@ -424,11 +442,12 @@ func _cards() -> void:
 		draw_rect(b.grow(PX), C_BG)
 		_box(b, C_GOLD if on else C_TEXT, C_MAIN if hit else C_BG)
 		var cx := b.get_center().x
-		Art.stand(self, "i_" + one.icon, Vector2(cx, b.position.y + 102.0), false, PX * 2)
-		_text(one.name, cx, b.position.y + 114.0, C_GOLD)
+		var tall := 54.0 if b.size.y > 300.0 else 0.0
+		Art.stand(self, "i_" + one.icon, Vector2(cx, b.position.y + 102.0 + tall * 0.8), false, PX * (3 if tall > 0.0 else 2))
+		_text(one.name, cx, b.position.y + 114.0 + tall, C_GOLD)
 		var lines: Array = one.say
 		for n in lines.size():
-			_text(lines[n], cx, b.position.y + 171.0 + n * 42.0)
+			_text(lines[n], cx, b.position.y + 171.0 + tall + n * 45.0)
 		if b.size.y > 300.0:
 			_text(one.path, cx, b.end.y - 48.0, Art.C_STONE)
 
@@ -585,7 +604,7 @@ func _pause() -> void:
 	var box := Rect2(MARGIN, y + 153.0, W - MARGIN * 2, 276)
 	_box(box, C_LOW)
 	if r.relics.is_empty():
-		_text("過關就能挑詞條", W / 2, box.get_center().y - 24.0, C_DIM)
+		_text("過關就能挑寶物", W / 2, box.get_center().y - 24.0, C_DIM)
 	var shown := {}
 	for one in r.relics:
 		shown[one] = shown.get(one, 0) + 1
@@ -615,7 +634,7 @@ func _over() -> void:
 	var r: Rules = view.rules
 	var a := age()
 	var n: int = o.floor
-	var party: bool = o.win or o.record
+	var party: bool = o.win or o.record and o.old_best > 0
 	if party:
 		_confetti(a)
 	var y := _snap(safe_top + 36.0 + maxf(0.0, H - 1280.0) * 0.28)
@@ -624,14 +643,12 @@ func _over() -> void:
 		_text("花了 %d 分 %d 秒" % [r.tick / 3600, r.tick / 60 % 60], W / 2, y + 87.0, C_DIM)
 		_text("塔又長高了，牠也更餓了" if o.has("taller") else "牠吃飽了，暫時", W / 2, y + 129.0)
 	else:
-		if o.record:
-			_text("第一筆紀錄！" if o.old_best == 0 else "新紀錄！", W / 2, y, C_GOLD if int(a * 4.0) % 2 == 0 or a > 3.0 else C_TEXT, 72)
-		else:
-			_text("到第 %d 樓了！" % n, W / 2, y, C_TEXT, 72)
 		var last: Dictionary = r.hits[-1] if not r.hits.is_empty() else {"cause": 0, "kind": -1}
 		var why := Data.why(last.cause, last.kind)
-		_text(why[0], W / 2, y + 87.0, Art.C_MOB)
-		_text(why[1], W / 2, y + 129.0)
+		_text(why[0], W / 2, y, Art.C_MOB, 72)
+		_text(why[1], W / 2, y + 96.0)
+		if party:
+			_text("新紀錄！", W / 2, y + 147.0, C_GOLD if int(a * 4.0) % 2 == 0 or a > 3.0 else C_TEXT)
 	# 公主站的小舞台
 	var foot := y + 330.0
 	_grass(W / 2, foot, 3)
@@ -649,7 +666,7 @@ func _over() -> void:
 	_text("這一局 第 %s 關" % r.stage_name(), lx, b.position.y + 15.0, C_DIM)
 	_text("%d 樓" % roundi(n * share), lx, b.position.y + 57.0, C_GOLD if o.record else C_TEXT, 72)
 	_text("原本紀錄" if o.record else "最高紀錄", rx, b.position.y + 15.0, C_DIM)
-	_text("%d 樓" % o.old_best, rx, b.position.y + 57.0, C_TEXT, 72)
+	_text("%d 樓" % o.old_best if o.old_best > 0 else "還沒有", rx, b.position.y + 57.0, C_TEXT, 72)
 	_text("最高連擊 %d   打倒 %d 隻" % [r.best_combo, r.kills], W / 2, b.position.y + 144.0, C_DIM)
 	# 解鎖進度
 	var u := Rect2(MARGIN, b.end.y + 15.0, W - MARGIN * 2, 210)

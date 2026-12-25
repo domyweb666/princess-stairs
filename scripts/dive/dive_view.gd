@@ -21,7 +21,7 @@ const PX := 3.0
 const TILE := 24.0
 const TICK := 1.0 / 60.0
 const STRIP := 72.0             # 最上面放血和樓層的磚帶
-const NEED := 1180.0            # 至少要看到這麼高的井，不夠就整個畫面一起縮小
+const NEED := 1130.0            # 至少要看到這麼高的井，不夠就整個畫面一起縮小
 const FIRE_X := 0.54            # 手指在這條線右邊＝跳和開槍
 const FIRE_KEYS := [KEY_SPACE, KEY_DOWN, KEY_S, KEY_UP, KEY_W, KEY_Z, KEY_X, KEY_J, KEY_K, KEY_ENTER]
 const BG_SPEED := [0.35, 0.3, 0.28]
@@ -90,6 +90,8 @@ var pay_t := 9.0
 var pay := {}
 var banner := ["", ""]
 var banner_t := 0.0
+const READY := 1.05
+var ready_t := 0.0
 var over := {}                  # 結算要顯示的東西
 var win_t := 0.0
 
@@ -158,6 +160,7 @@ func new_run(go := true) -> void:
 	picked = -1
 	pay_t = 9.0
 	banner_t = 0.0
+	ready_t = 0.0
 	heart_t = 0.0
 	quiet = 0.0
 	scroll = 0.0
@@ -198,7 +201,7 @@ func _layout() -> void:
 	var inset := 0.0
 	if OS.has_feature("mobile"):
 		inset = DisplayServer.get_display_safe_area().position.y * W / maxf(win.x, 1.0)
-	var low := clampf(h * 0.21, 190.0, 300.0) if touch else 0.0
+	var low := clampf(h - STRIP - inset - NEED, 204.0, 300.0) if touch else 0.0
 	z = minf(1.0, (h - STRIP - inset - low) / NEED)
 	var want := Vector2i(roundi(W / z), 1280)
 	if get_window().content_scale_size != want:
@@ -214,6 +217,8 @@ func _layout() -> void:
 
 func _process(delta: float) -> void:
 	_layout()
+	if sideways() and playing() and rules.phase == Phase.PLAY:
+		set_paused(true)
 	delta = TICK if auto.has("shots") else minf(delta, 0.1)
 	t += delta
 	ui.t += delta
@@ -222,6 +227,11 @@ func _process(delta: float) -> void:
 		_decay(delta)
 		if freeze > 0.0:
 			freeze -= delta
+		elif ready_t > 0.0:         # 從暫停回來，數三下再動
+			var was := ceili(ready_t / READY * 3.0)
+			ready_t -= delta
+			if ceili(ready_t / READY * 3.0) != was:
+				sound.play("tick")
 		else:
 			_advance(delta)
 	var s := trauma * trauma * 26.0 * float(save.shake)
@@ -232,6 +242,12 @@ func _process(delta: float) -> void:
 		_capture()
 	if js != null and bool(js.debug):
 		_tell_host()
+
+
+## 手機橫著拿：停下來請玩家轉正
+func sideways() -> bool:
+	var win := get_window().size
+	return touch and win.x > win.y
 
 
 func playing() -> bool:
@@ -280,6 +296,12 @@ func _advance(delta: float) -> void:
 				_effects()
 	if rules.boss != null:
 		scroll += 260.0 * delta
+
+
+## 玩到一半按重來或回標題：撿到的寶石和紀錄照算
+func give_up() -> void:
+	if screen == Screen.RUN and rules.phase != Phase.DEAD and rules.tick > 120 and bot == null:
+		save.bank(rules, false)
 
 
 ## 一局結束，算解鎖、存檔、換到結算頁
@@ -336,13 +358,17 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		steer.clear()
 		firing.clear()
-		if screen == Screen.RUN and rules != null and rules.phase == Phase.PLAY and bot == null:
-			set_paused(true)
+		if screen == Screen.RUN and rules != null and rules.phase in [Phase.PLAY, Phase.CARDS] and bot == null:
+			save.keep(rules)
+			if rules.phase == Phase.PLAY:
+				set_paused(true)
 
 
 func set_paused(on: bool) -> void:
 	if screen != Screen.RUN or rules.phase in [Phase.DEAD, Phase.WIN]:
 		return
+	if not on and paused:
+		ready_t = READY
 	paused = on
 	steer.clear()
 	firing.clear()
@@ -687,9 +713,9 @@ func _effects() -> void:
 				shake(0.2)
 				var it: Dictionary = e.item
 				if it.kind == "gun":
-					_say(Data.GUNS[it.gun].name, "".join(Data.GUNS[it.gun].say))
+					_say(Data.GUNS[it.gun].name, "".join(Data.GUNS[it.gun].say), true)
 				elif it.kind == "relic":
-					_say(Data.RELICS[it.relic].name, "")
+					_say(Data.RELICS[it.relic].name, "".join(Data.RELICS[it.relic].say), true)
 				sound.play("take")
 			"deny":
 				pop("寶石不夠", p + Vector2(0, -170), Art.C_MOB)
@@ -792,9 +818,10 @@ func _bite_bits() -> void:
 		_bit(Vector2(randf_range(0, 60) if left else Rules.WIDTH - randf_range(0, 60), rules.beast.y + randf_range(-40, 40)), Vector2(randf_range(0, 240) * (1 if left else -1), randf_range(-100, 300)), Art.C_STONE if i % 3 else Art.C_DIM, 2 + i % 2, 0.7)
 
 
-func _say(big: String, small: String) -> void:
-	banner = [big, small]
-	banner_t = 1.9
+## brief：撿到東西時用，縮在上緣一條，不擋畫面
+func _say(big: String, small: String, brief := false) -> void:
+	banner = [big, small, brief]
+	banner_t = 1.6 if brief else 1.3
 
 
 ## 碎屑：n 是幾個像素格大。不透明，時間到直接消失
@@ -1043,9 +1070,8 @@ func _draw_rest() -> void:
 	var foot := at_px(Vector2(0, r.floor))
 	if foot.y > H + 700.0:
 		return
-	for x in [204.0, 420.0]:
-		Art.put(self, "banner", Vector2(WALL + x, foot.y - 192))
-	for x in [270.0, 378.0]:
+	Art.put(self, "banner", Vector2(WALL + 312.0, foot.y - 192))
+	for x in [252.0, 396.0]:
 		Art.put(self, "torch_%d" % (int(t / 0.16) % 3), Vector2(WALL + x, foot.y - 132))
 	for i in 2:
 		var to: Dictionary = Data.ROUTES[r.routes[i]]
@@ -1053,11 +1079,13 @@ func _draw_rest() -> void:
 		Art.stand(self, "sign", Vector2(cx + (66 if i == 0 else -66), foot.y))
 		Art.mid(self, to.icon, Vector2(cx + (66 if i == 0 else -66), foot.y - 60))
 		if r.carded and rules.phase == Phase.PLAY:
-			var tx := cx + (24 if i == 0 else -24)
+			var tx := WALL + (165.0 if i == 0 else 507.0)
 			var near: bool = absf(rules.x - (cx - WALL)) < 100.0
-			outlined(to.name, Vector2(tx, foot.y - 150 - (0 if to.say == "" else 42)), Art.C_GOLD if near else Art.C_TEXT)
-			if to.say != "":
-				outlined(to.say, Vector2(tx, foot.y - 150), Art.C_DIM)
+			var card := Rect2(Art.snap(tx - 156.0), Art.snap(foot.y + 78.0), 312.0, 111.0)
+			Art.box(self, card.grow(PX), Art.C_GOLD if near else Art.C_STONE)
+			Art.box(self, card, Art.C_BG)
+			outlined(to.name, Vector2(tx, card.position.y + 45.0), Art.C_GOLD if near else Art.C_TEXT)
+			outlined(to.say, Vector2(tx, card.position.y + 93.0), Art.C_TEXT if near else Art.C_DIM)
 			if int(t * 3.0) % 2 == 0:
 				Art.stand(self, "arrow", Vector2(cx, foot.y - 12))
 

@@ -59,7 +59,7 @@ const GUNS := {
 	"flame": {"name": "火焰傘", "say": ["短短的火", "幾乎停在空中"], "cost": 1, "every": 5, "recoil": 0.4},
 }
 
-# ---------- 詞條 ----------
+# ---------- 寶物 ----------
 enum R { SPREAD, RICO, SHARDS, CASING, DRONE, BIGMAG, FOCUS, BLAST, SPIKEBOOT, HIGHB, CHAIN, FORK, AIRSTEP, GLIDE, GRAZE, RELOAD, GEMSHOT, MAGNET, PIGGY, PAIN, CANDLE, HEART, APPLE, CHILI, DANGER, DODGE, ECHO }
 ## icon 圖示、say 說明（一行最多 6 個全形字）、path 哪一路、many 能不能重複拿
 const RELICS := {
@@ -94,10 +94,10 @@ const RELICS := {
 
 # ---------- 衣服（八種規則） ----------
 const OUTFITS := {
-	"blue": {"name": "藍洋裝", "say": "標準"},
+	"blue": {"name": "藍洋裝", "say": "最好上手，什麼都剛剛好"},
 	"bunny": {"name": "兔子裝", "say": "掉得比較慢，子彈少 1 發"},
 	"frog": {"name": "青蛙裝", "say": "踩怪彈得高，跳得也高，血少 1 格"},
-	"santa": {"name": "聖誕裝", "say": "帶 60 顆寶石出門，商店半價，詞條只有兩張可選"},
+	"santa": {"name": "聖誕裝", "say": "帶 60 顆寶石出門，商店半價，寶物只有兩個可選"},
 	"bee": {"name": "蜜蜂裝", "say": "踩帶刺的怪不會受傷，但一次用掉 3 發子彈"},
 	"witch": {"name": "女巫裝", "say": "每一關隨機換一把傘，子彈多 3 發"},
 	"ice": {"name": "冰雪裝", "say": "吃塔怪慢兩成，但是腳會滑"},
@@ -124,9 +124,9 @@ const PER_AREA := 3
 const ROUTES := {
 	"plain": {"name": "往下", "say": "", "icon": "i_r_short", "len": 1.0, "foes": 0.0, "beast": 1.0},
 	"shop": {"name": "商店街", "say": "兩間商店", "icon": "i_r_shop", "len": 1.0, "foes": 0.0, "beast": 1.0},
-	"arms": {"name": "武器庫", "say": "兩把傘", "icon": "i_r_rest", "len": 1.0, "foes": 0.0, "beast": 1.0},
+	"arms": {"name": "武器庫", "say": "兩把傘", "icon": "w_gun", "len": 1.0, "foes": 0.0, "beast": 1.0},
 	"vault": {"name": "金庫", "say": "寶石兩倍 牠變快", "icon": "gem", "len": 1.0, "foes": 0.0, "beast": 1.18},
-	"nest": {"name": "怪窩", "say": "怪很多 多選一張", "icon": "i_r_nest", "len": 1.0, "foes": 0.5, "beast": 1.0},
+	"nest": {"name": "怪窩", "say": "怪多 寶物四選一", "icon": "i_r_nest", "len": 1.0, "foes": 0.5, "beast": 1.0},
 	"short": {"name": "捷徑", "say": "很短 牠在生氣", "icon": "i_r_short", "len": 0.6, "foes": 0.0, "beast": 1.05},
 	"boss": {"name": "吃塔怪的窩", "say": "跟牠算帳", "icon": "i_r_boss", "len": 0.0, "foes": 0.0, "beast": 1.0},
 }
@@ -144,10 +144,10 @@ const GOODS := {
 
 # ---------- 局外解鎖：寶石一路累加，過門檻就解開 ----------
 const START_GUNS := ["gun", "scatter", "burst"]
-const START_RELICS := [R.SPREAD, R.BIGMAG, R.BLAST, R.HIGHB, R.AIRSTEP, R.RELOAD, R.HEART, R.APPLE, R.ECHO, R.CASING, R.PAIN, R.MAGNET]
+const START_RELICS := [R.SPREAD, R.CHAIN, R.BLAST, R.HIGHB, R.AIRSTEP, R.RELOAD, R.HEART, R.APPLE, R.ECHO, R.CASING, R.PAIN, R.CHILI]
 const UNLOCKS := [
-	[80, "gun", "swing"], [180, "relic", R.CHAIN], [300, "outfit", "bunny"], [440, "relic", R.GLIDE],
-	[600, "gun", "laser"], [780, "relic", R.CHILI], [980, "outfit", "frog"], [1200, "relic", R.GEMSHOT],
+	[80, "gun", "swing"], [180, "relic", R.BIGMAG], [300, "outfit", "bunny"], [440, "relic", R.GLIDE],
+	[600, "gun", "laser"], [780, "relic", R.MAGNET], [980, "outfit", "frog"], [1200, "relic", R.GEMSHOT],
 	[1440, "gun", "boom"], [1700, "relic", R.FOCUS], [1980, "relic", R.GRAZE], [2280, "outfit", "santa"],
 	[2600, "relic", R.SPIKEBOOT], [2950, "gun", "flame"], [3300, "relic", R.DANGER], [3700, "relic", R.FORK],
 	[4100, "outfit", "bee"], [4550, "relic", R.RICO], [5000, "gun", "bomb"], [5500, "relic", R.DODGE],
@@ -174,4 +174,4 @@ static func why(cause: int, kind: int) -> Array:
 	if cause != Cause.FOE:
 		return WHY[cause]
 	var n: String = FOES[kind].name if FOES.has(kind) else "怪"
-	return ["被%s碰到了！" % n, "有刺有火的不能踩，要用射的" if kind in RED else "從正上方踩，或是先射掉"]
+	return ["被%s撞到" % n, "有刺有火的不能踩，要用射的" if kind in RED else "從正上方踩，或是先射掉"]
