@@ -410,18 +410,18 @@ yoy......yoy
 
 ICONS = {
 "casing": """
-...yy.......
-..yyyy..w...
-..yoyy.ww...
-..yoyy......
-..yoyy...yy.
-..yoyy..yyyy
-..oooo..yoyy
-........yoyy
-.yyy....yoyy
-yyyyyy..oooo
-yoooyy......
-.ooooo......
+.....w......
+....wyw.....
+..y..y..y...
+.yo..o..oy..
+..o..o..o...
+...r.r.r....
+....rrr.....
+.ssssssssss.
+sswwssssssdd
+.ddddddddddD
+....DDDD....
+.....DD.....
 """,
 "focus": """
 .....w......
@@ -480,18 +480,18 @@ y..yywwyy..y
 y..........y
 """,
 "fork": """
-.s.s.s...ww.
-.s.s.s..wws.
-.s.s.s..wws.
-.sssss..wws.
-..sss...wws.
-...s....wws.
-...s.....ss.
-...s.....r..
-..rr....rr..
-..rr....rr..
-..rr....rr..
-...r.....r..
+...yyyyyy...
+..yo....oy..
+..y......y..
+.oyoyoyoyoy.
+.yoyoyoyoyo.
+.wwrrwwrrww.
+.wwrrwwrrww.
+.rrwwrrwwrr.
+.yoyoyoyoyo.
+.oyoyoyoyoy.
+.yoyoyoyoyo.
+..oooooooo..
 """,
 "glide": """
 ....BBBB....
@@ -550,32 +550,32 @@ oooorrrroooo
 ............
 """,
 "candle": """
-.....y......
-....yy......
-....ywy.....
-...yywy.....
-....yyy.....
-.....o......
-....ssss....
-....wwss....
-....wwss....
-....wwss....
-..dddddddd..
-...DDDDDD...
+...w..w..w..
+.w.sw.sw.sw.
+..sdsdsdsds.
+.wdddddddddw
+..dDdDdDdDd.
+.oodDdDdDddw
+oooodddddd..
+okoooddddsw.
+oooooodddd..
+koooooooo...
+..oo..oo....
+............
 """,
 "apple": """
-......gg....
-.....ggg....
-.....kg.....
-..rrrkrrrr..
+.....r......
+....rrr.....
+.....l......
+..wwwwwwww..
+.wwwwwwwwww.
+.wrwwrwwrww.
+.yyyyyyyyyy.
+.yoyyoyyoyy.
 .rrrrrrrrrr.
-rrwrrrrrrrrp
-rwwrrrrrrrrp
-rwrrrrrrrrrp
-rrrrrrrrrrpp
-.rrrrrrrrpp.
-..rrrrrrpp..
-...rr..pp...
+.yyyyyyyyyy.
+.oyyoyyoyyo.
+..oooooooo..
 """,
 "bigheart": """
 ..rrr..rrr..
@@ -833,6 +833,25 @@ w..wkkkkw..w
 }
 
 
+def bob():
+    """大鐘擺下面那顆：紅色帶刺，不能碰"""
+    im = new(26, 26)
+    for y in range(26):
+        for x in range(26):
+            d = math.hypot(x - 12.5, y - 12.5)
+            if d < 9.6:
+                dot(im, x, y, "r" if d < 8.4 else "p")
+            if d < 5:
+                dot(im, x, y, "o" if d > 3.4 else "y")
+    for a in range(8):
+        for q in range(9, 13):
+            x, y = 12.5 + math.cos(a * math.pi / 4) * q, 12.5 + math.sin(a * math.pi / 4) * q
+            dot(im, round(x), round(y), "w" if q > 10 else "s")
+            if q < 11:
+                dot(im, round(x + .6), round(y + .6), "s")
+    save("bob", im)
+
+
 def icons():
     for k, v in ICONS.items():
         if v:
@@ -1027,7 +1046,7 @@ def crowd():
 
 
 if __name__ == "__main__":
-    for f in (bomb_slime, gear, cannon, cuckoo, lava, ember, balloon, shopkeeper, parasols, weapon_icons, icons, room, bits):
+    for f in (bomb_slime, gear, cannon, cuckoo, lava, ember, balloon, shopkeeper, parasols, weapon_icons, bob, icons, room, bits):
         f()
     names = sorted(OUT.glob("*.png"))
     S = Image.new("RGBA", (1300, 1200), (30, 34, 60, 255))

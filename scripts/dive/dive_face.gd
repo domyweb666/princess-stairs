@@ -188,6 +188,8 @@ static func boss(v) -> void:
 	if give < 8:                # 被踩：整張臉往下沉一下
 		y += (8 - give) * 1.5
 	var jit := 0.0
+	if r.tick - b.hit_t < 3 and b.mode != M.DYING:     # 被射到就抖一下
+		jit = PX if r.tick % 2 else -PX
 	if b.mode == M.TELL or b.mode == M.DYING:
 		jit = PX if b.t % 4 < 2 else -PX
 	var x := X0 + jit
@@ -249,6 +251,38 @@ static func boss(v) -> void:
 			var s := Art.size("beast_claw_1") * PX
 			var px: float = X0 + out - s.x if left else X0 + Data.WIDTH - out
 			Art.put(v, "beast_claw_1", Vector2(px, cy + i * 96.0), PX, not left)
+	if b.area == 1 and b.mode != b.Mode.ENTER and b.mode != b.Mode.DYING:       # 大鐘擺
+		var piv := Vector2(X0 + Data.WIDTH / 2.0, y - b.PIVOT)
+		var bob: Vector2 = Vector2(X0, y - b.y) + b.ball()
+		for i in 38:
+			var q := piv.lerp(bob, i / 38.0)
+			Art.dot(v, q, 9.0, Art.C_GOLD if i % 2 else Art.C_MOB)
+		Art.mid(v, "gear_%d" % (int(v.t * 4.0) % 2), piv)
+		Art.mid(v, "bob", bob)
+	if b.hot >= 0:              # 半邊臉冒煙、燒起來
+		var hx: float = X0 + (0.0 if b.hot == 0 else Data.WIDTH / 2.0)
+		var on: bool = b.hot_t >= b.HOT_TELL
+		for i in 14:
+			var fx := hx + 12.0 + i * 24.0
+			var up := 21.0 + absf(sin(v.t * 9.0 + i * 1.7)) * (45.0 if on else 15.0)
+			if on:
+				Art.box(v, Rect2(Art.snap(fx - 9.0), Art.snap(y - up + 12.0), 21.0, Art.snap(up)), Art.C_HURT)
+				Art.box(v, Rect2(Art.snap(fx - 6.0), Art.snap(y - up * 0.7 + 12.0), 15.0, Art.snap(up * 0.7)), Art.C_MOB)
+				Art.box(v, Rect2(Art.snap(fx - 3.0), Art.snap(y - up * 0.4 + 12.0), 9.0, Art.snap(up * 0.4)), Art.C_GOLD)
+			else:
+				Art.dot(v, Vector2(fx, y - fposmod(v.t * 90.0 + i * 37.0, 80.0)), 12.0 if i % 2 else 9.0, Art.C_DIM if i % 3 else Art.C_STONE)
+		if not on and b.hot_t / 6 % 2 == 0:
+			for i in 3:
+				Art.stand(v, "arrow", Vector2(hx + 70.0 + i * 98.0, y - 60.0), false, PX * 2)
+	for o in b.orbs:            # 牆上要射的地方
+		var oy: float = y - b.y + o.h
+		var ox := X0 if o.left else X0 + Data.WIDTH
+		var d := 1.0 if o.left else -1.0
+		var k: float = o.t / float(b.ORB_TELL)
+		for i in 5:
+			var w := Art.snap(9.0 + i * 6.0)
+			Art.box(v, Rect2(Art.snap(ox + d * (36.0 - i * 6.0) - (0.0 if o.left else 6.0)), Art.snap(oy - w / 2.0), 6, w), Art.C_GOLD if o.t / 5 % 2 else Art.C_MOB)
+		Art.box(v, Rect2(X0, Art.snap(oy), Data.WIDTH * k if o.left else Data.WIDTH, PX), Art.C_MOB) if o.left else Art.box(v, Rect2(X0 + Data.WIDTH * (1.0 - k), Art.snap(oy), Data.WIDTH * k, PX), Art.C_MOB)
 	for g in b.gears:
 		Art.mid(v, "gear_%d" % (int(v.t * 12.0) % 2), Vector2(X0 + g[0], y - 21.0))
 	# 指給人看：閉嘴踩哪裡都行、張嘴時眼睛可以踩

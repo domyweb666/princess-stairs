@@ -287,47 +287,107 @@ func _on_ground(seen: Array) -> void:
 			fire = not r.held
 
 
-## 首領戰：閉嘴踩臉、張嘴在中間開槍、快沒子彈就去踩眼睛
+## 首領戰：一樣在腦中先演一遍，左右八個位置、開不開槍，挑最不會受傷又打得到的
 func _fight(seen: Array) -> void:
 	var b := r.boss
-	fire = false
-	var high := b.y - r.feet
-	var low_ammo: bool = r.ammo < Data.GUNS[r.gun].cost + 2
-	match b.mode:
-		b.Mode.OPEN:
-			var side := 0 if r.x < Rules.WIDTH / 2.0 else 1
-			if low_ammo or high < 170.0:
-				if not b.eyes[side] and b.eyes[1 - side] and high > 260.0:
-					side = 1 - side
-				goal = 80.0 if side == 0 else Rules.WIDTH - 80.0
-				fire = b.mouth(r.x) and high < 260.0
-			else:
-				goal = Rules.WIDTH / 2.0 + rng.randf_range(-70.0, 70.0)
-				fire = b.mouth(r.x) and r.vy > 0.0
-		_:
-			goal = clampf(r.x, 200.0, Rules.WIDTH - 200.0) if b.mode == b.Mode.SHUT and b.t < 90 else (90.0 if r.x < Rules.WIDTH / 2.0 else Rules.WIDTH - 90.0)
-			fire = b.mode == b.Mode.DIZZY and r.ammo > 1
-			if b.mode == b.Mode.TELL and high < 200.0:
-				fire = b.mouth(r.x)
-	if not b.claw.is_empty() and b.claw.t > react and heed:
-		var far := Rules.WIDTH - 90.0 if b.claw.side == 0 else 90.0
-		if absf(goal - far) > 400.0 or goal < 200.0 and b.claw.side == 0 or goal > Rules.WIDTH - 200.0 and b.claw.side == 1:
-			goal = far if b.mode == b.Mode.OPEN else (260.0 if b.claw.side == 0 else Rules.WIDTH - 260.0)
-	if b.claw.is_empty():
-		heed = rng.randf() < maxf(wise, 0.5)
-	if rng.randf() < wise:
-		for p in b.pillars:
-			if absf(goal - p[0]) < 60.0:
-				goal = p[0] + (90.0 if p[0] < Rules.WIDTH / 2.0 else -90.0)
-		if b.move == "tongue" and b.mode == b.Mode.OPEN and b.t % 74 > 20 and absf(goal - b.aim) < 60.0:
-			goal = b.aim + (110.0 if b.aim < Rules.WIDTH / 2.0 else -110.0)
+	if rng.randf() < 0.12:
+		heed = rng.randf() < wise
+	var best := -1e9
+	for i in 9:
+		var at := 26.0 + i * (Rules.WIDTH - 52.0) / 8.0
+		for press in [false, true]:
+			var v := _spar(at, press, seen) + rng.randfn(0.0, sloppy * 1.2)
+			if absf(at - goal) < 40.0:
+				v += 8.0
+			if v > best:
+				best = v
+				goal = at
+				fire = press
+	goal = clampf(goal + rng.randfn(0.0, sloppy * 0.6), 16.0, Rules.WIDTH - 16.0)
+	if b.mode == b.Mode.DYING:
+		fire = false
+
+
+func _spar(at: float, press: bool, seen: Array) -> float:
+	var b := r.boss
+	var g: Dictionary = Data.GUNS[r.gun]
+	var x := r.x
+	var y := r.feet
+	var vx := r.vx
+	var vy := r.vy
+	var ammo := r.ammo
+	var cool := r.cool
+	var v := 0.0
+	var open: bool = b.mode == b.Mode.OPEN
+	var eyes: Array = b.eyes.duplicate()
+	var got := {}
+	for k in mini(ahead + 10, 50):
+		var late := 1.0 - k * 0.012
+		if absf(at - x) > 6.0:
+			vx = move_toward(vx, 7.6 * signf(at - x), 2.0)
+		else:
+			vx = move_toward(vx, 0.0, 1.4)
+		x = clampf(x + vx, 15.0, Rules.WIDTH - 15.0)
+		cool -= 1
+		if press and cool <= 0 and ammo >= g.cost and vy > -3.0:
+			ammo -= g.cost
+			cool = g.every
+			vy = minf(vy, g.recoil)
+			v += 16.0 * g.cost if (open and b.mouth(x) or b.mode == b.Mode.DIZZY) and b.y - y < 420.0 else -3.0 * g.cost
+		vy = minf(vy + 0.56, 13.5)
+		y += vy
+		if y > b.y:
+			y = b.y
+			var side := 0 if x < Rules.WIDTH / 2.0 else 1
+			if open and b.mouth(x):
+				return v - 300.0 * late
+			ammo = r.max_ammo
+			vy = -11.5
+			if open and eyes[side]:
+				eyes[side] = false
+				v += 90.0
+			elif b.mode == b.Mode.DIZZY:
+				v += 25.0
+		if r.safe > k:
+			continue
+		for i in seen.size():
+			var f: Array = seen[i]
+			if got.has(i):
+				continue
+			var off := absf(f[1] + f[3] * (k + react) * wise - x)
+			var dy: float = f[2] - y
+			if off < 34.0 and dy > -60.0 and dy < 20.0:
+				got[i] = true
+				v += (40.0 if vy > 0.0 and dy > -10.0 else (0.0 if f[0] == F.BALLOON else -200.0)) * late
 		for q in r.bolts:
-			if q.vy > 0.0 and q.y < r.feet and q.y > r.feet - 260.0 and absf(q.x - goal) < 44.0:
-				goal += 80.0 if q.x < goal else -80.0
-		for g in b.gears:
-			if high < 260.0 and absf(g[0] - goal) < 90.0:
-				goal = g[0] + (160.0 if g[0] < Rules.WIDTH / 2.0 else -160.0)
-	for f in seen:              # 旁邊有氣球就順便踩
-		if low_ammo and f[2] > r.feet and absf(f[1] - r.x) < 150.0 and f[2] < b.y - 80.0:
-			goal = f[1]
-	goal = clampf(goal + rng.randfn(0.0, sloppy), 16.0, Rules.WIDTH - 16.0)
+			if absf(q.x + q.vx * k - x) < 32.0 and absf(q.y + q.vy * k + q.g * k * k * 0.5 - (y - 24.0)) < 38.0:
+				return v - 230.0 * late
+		if not heed:
+			continue
+		if b.area == 1:
+			var turn: float = 0.66 * sin(b.beat + k * b.SWING * (1.0 if not b.angry() else 1.2))
+			var bob := Vector2(Rules.WIDTH / 2.0 + sin(turn) * b.ROD, b.y - b.PIVOT + cos(turn) * b.ROD)
+			if absf(bob.x - x) < b.BALL + 14.0 and bob.y > y - 78.0 and bob.y < y + 28.0:
+				return v - 230.0 * late
+		if b.hot >= 0 and b.hot_t + k >= b.HOT_TELL and y > b.y - 46.0 and (x < Rules.WIDTH / 2.0) == (b.hot == 0):
+			return v - 230.0 * late
+		for o in b.orbs:
+			var fly: float = o.t + k - b.ORB_TELL
+			if fly > 0.0:
+				var ox: float = 6.0 + o.v * fly if o.left else Rules.WIDTH - 6.0 - o.v * fly
+				if absf(ox - x) < 30.0 and absf(o.h - (y - 22.0)) < 38.0:
+					return v - 230.0 * late
+		if not b.claw.is_empty() and b.claw.t + k >= b.CLAW_TELL and b.claw.t + k < b.CLAW_TELL + 16:
+			if (x if b.claw.side == 0 else Rules.WIDTH - x) < b.CLAW_FAR + 8.0:
+				return v - 230.0 * late
+		for p in b.pillars:
+			var on: float = b.age + k - p[1]
+			if on >= 0.0 and on < 34.0 and absf(x - p[0]) < 42.0:
+				return v - 230.0 * late
+		if b.move == "tongue" and open:
+			var c: int = (b.t + k) % 74
+			if c > 44 and c < 66 and absf(x - (b.aim if b.t % 74 >= 26 else r.x)) < 42.0:
+				return v - 230.0 * late
+	if x < 140.0 or x > Rules.WIDTH - 140.0:
+		v -= b.edge * 0.25
+	return v + minf(ammo, 8) * 1.5

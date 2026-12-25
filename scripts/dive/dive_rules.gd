@@ -138,6 +138,7 @@ var beast: Beast
 var boss: Boss = null
 var boss_wait := false
 var shove := 0
+var air_stomps := 0            # 這次離地踩了幾隻
 
 var relics: Array = []
 var cards: Array = []
@@ -731,6 +732,7 @@ func _land(kind: int, row: int) -> void:
 	if kind == T.PLANK:         # 側洞裡連擊不會斷
 		return
 	stat.lands += 1
+	air_stomps = 0
 	if kind == T.FRAG:
 		_loosen(row, int(x / CELL))
 	if kind in [T.SLAB, T.HATCH] and not rest.is_empty() and not rest.carded:
@@ -1002,7 +1004,8 @@ func _stomp(f: Foe, red: bool) -> void:
 		b2.t = 0
 		events.append({"id": "lit", "x": f.x, "y": f.y})
 	_kill(f, "stomp")
-	if has(R.FORK) and stat.stomps % 10 == 0:
+	air_stomps += 1
+	if has(R.FORK) and air_stomps % 5 == 0:
 		_heal(1)
 	if has(R.CHAIN):
 		_zap(f)
@@ -1303,7 +1306,7 @@ func _bolts() -> void:
 			continue
 		var r: float = {"orb": 9.0, "rubble": 14.0, "fire": 13.0}[b.kind]
 		if safe <= 0 and absf(x - b.x) < HALF - 3.0 + r and feet - 3.0 > b.y - r and feet - BODY + 6.0 < b.y + r:
-			_hurt(Cause.ORB if b.kind == "orb" else (Cause.RUBBLE if b.kind == "rubble" else Cause.FLAME))
+			_hurt((Cause.ORB if boss == null else Cause.SIDE) if b.kind == "orb" else (Cause.RUBBLE if b.kind == "rubble" else Cause.FIRE))
 			if phase != Phase.PLAY:
 				return
 			continue

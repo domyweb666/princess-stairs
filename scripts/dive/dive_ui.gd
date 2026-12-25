@@ -275,6 +275,9 @@ func _draw() -> void:
 			_title()
 			if view.band > 0.0:
 				_keys()
+		_ when view.rules.phase == Phase.WIN:
+			if view.win_t > 3.0 and int(t * 2.0) % 2 == 0:
+				_text("點一下繼續", W / 2, H - 120.0, C_DIM)
 		_:
 			_hud()
 			if view.band > 0.0:
@@ -350,6 +353,8 @@ func _boss_bar(r: Rules) -> void:
 func _payout() -> void:
 	var p: Dictionary = view.pay
 	var y: float = view.top + 170.0
+	if view.rules.beast.y > view.rules.cam + 30.0:     # 牙齒在畫面上就放到公主下面，不要蓋住
+		y = view.top + 640.0
 	if p.tier > 0:
 		_text("%d 連擊！" % p.n, W / 2, y - (9.0 if view.pay_t < 0.08 else 0.0), C_TEXT, 72, 0, true)
 		y += 87.0
@@ -418,7 +423,7 @@ func card(i: int) -> Rect2:
 	var foot: float = H - view.band - 30.0      # 靠下面，拇指按得到
 	if n == 4:
 		var w2 := 330.0
-		return Rect2(24.0 + (i % 2) * (w2 + 12.0), _snap(foot - 600.0) + (i / 2) * 306.0, w2, 294)
+		return Rect2(24.0 + (i % 2) * (w2 + 12.0), _snap(foot - 675.0) + (i / 2) * 342.0, w2, 333)
 	var w := 228.0
 	var top := _snap(foot - 420.0)
 	var x0 := W / 2.0 - (n * w + (n - 1) * 9.0) / 2.0
@@ -442,13 +447,13 @@ func _cards() -> void:
 		draw_rect(b.grow(PX), C_BG)
 		_box(b, C_GOLD if on else C_TEXT, C_MAIN if hit else C_BG)
 		var cx := b.get_center().x
-		var tall := 54.0 if b.size.y > 300.0 else 0.0
+		var tall := 54.0 if b.size.x < 300.0 else 0.0
 		Art.stand(self, "i_" + one.icon, Vector2(cx, b.position.y + 102.0 + tall * 0.8), false, PX * (3 if tall > 0.0 else 2))
 		_text(one.name, cx, b.position.y + 114.0 + tall, C_GOLD)
 		var lines: Array = one.say
 		for n in lines.size():
-			_text(lines[n], cx, b.position.y + 171.0 + tall + n * 45.0)
-		if b.size.y > 300.0:
+			_text(lines[n], cx, b.position.y + 168.0 + tall + n * 42.0)
+		if tall > 0.0:
 			_text(one.path, cx, b.end.y - 48.0, Art.C_STONE)
 
 

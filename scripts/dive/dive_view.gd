@@ -75,6 +75,7 @@ var trail: Array = []
 var beams: Array = []
 var zaps: Array = []
 var flash_t := 0.0              # 怪獸或首領被打到，整張臉白一下
+var flash_at := -9.0
 var beat := 0.0
 var step_t := 0.0
 var bubble_t := 0.0
@@ -483,6 +484,14 @@ func _stop(s: float) -> void:
 	freeze = maxf(freeze, s)
 
 
+## 整張臉白一下。連射的時候一秒最多兩下，不要一直閃
+func _flash(long: float, strong := false) -> void:
+	if t - flash_at < 0.5 and not strong:
+		return
+	flash_t = long
+	flash_at = t
+
+
 func shake(v: float) -> void:
 	trauma = minf(1.0, maxf(trauma, v))
 
@@ -682,7 +691,7 @@ func _effects() -> void:
 			"swallow":
 				pop("吞下炸彈！", Vector2(Rules.WIDTH / 2.0, p.y + 110.0), Art.C_GOLD)
 				_burst(p, Art.C_GOLD, 30, 800, 3)
-				flash_t = 0.12
+				_flash(0.12)
 				shake(0.9)
 				_stop(0.12)
 				sound.play("swallow")
@@ -692,7 +701,7 @@ func _effects() -> void:
 				sound.play("dodge")
 			"poke":
 				_burst(p, Art.C_TEXT, 5, 300)
-				flash_t = 0.05
+				_flash(0.05)
 				sound.play("hit")
 			"rubble":
 				_burst(p, Art.C_DIM, 8, 360)
@@ -752,11 +761,24 @@ func _effects() -> void:
 				shake(0.35)
 				sound.play("mouth")
 			"boss_hit":
-				flash_t = 0.04
+				_flash(0.04)
 				_burst(p, Art.C_HURT, 5, 420)
 				shake(0.22)
 				_stop(0.014)
 				sound.play("hit")
+			"boss_fling":
+				squash = -1.0
+				_burst(p, Art.C_GEM, 8, 420)
+				shake(0.3)
+				sound.play("spring")
+			"claw_tell":
+				sound.play("tell_tongue")
+			"claw":
+				shake(0.7)
+				_stop(0.03)
+				sound.play("lunge")
+			"orb_tell":
+				sound.play("loosen")
 			"boss_stomp":
 				squash = -1.0
 				_dust(p, 8)
@@ -764,7 +786,7 @@ func _effects() -> void:
 				_stop(0.035)
 				sound.play("stomp", rules.combo)
 			"eye":
-				flash_t = 0.09
+				_flash(0.09, true)
 				_burst(p, Art.C_GOLD, 20, 700, 3)
 				pop("戳到眼睛！", p + Vector2(0, -110), Art.C_GOLD)
 				shake(0.6)
@@ -774,7 +796,7 @@ func _effects() -> void:
 				pop("牠暈了！隨便打", Vector2(Rules.WIDTH / 2.0, rules.boss.y - 180.0), Art.C_GOLD)
 				sound.play("swallow")
 			"boss_dead":
-				flash_t = 0.3
+				_flash(0.3)
 				shake(1.0)
 				_stop(0.4)
 				sound.play("boss_dead")
@@ -958,7 +980,7 @@ func _draw() -> void:
 	for q in rings:
 		Art.ring(self, at(q.p), q.r, q.t / 0.26)
 	if rules.phase == Phase.WIN:
-		_draw_ending()
+		pass
 	elif rules.phase != Phase.DEAD:
 		_draw_hero()
 	elif dead_t < 1.2:
@@ -967,6 +989,9 @@ func _draw() -> void:
 		Face.chase(self)
 	for b in bits:
 		Art.dot(self, at(b.p), b.r, b.c)
+	if rules.phase == Phase.WIN:
+		_draw_ending()
+		return
 	_draw_walls()
 	for q in pops:
 		outlined(q.s, at(q.p) - Vector2(0, 90.0 * q.t), q.c)
@@ -1237,7 +1262,7 @@ func _draw_hero() -> void:
 	var flip := rules.face < 0
 	var tr := rules.tier()
 	if tr > 0:                  # 連擊越高殘影越長
-		for i in range(mini(trail.size() - 1, 2 + tr * 2), 1, -2):
+		for i in range(mini(trail.size() - 1, 2 + tr * 2) if not rules.frozen else 0, 1, -2):
 			_draw_player(pose, at(trail[i]), flip, [Art.C_GOLD, Art.C_GOLD, Art.C_MOB, Art.C_HURT][mini(i / 2 - 1, 3)])
 	if rules.has(Data.R.DRONE):
 		Art.mid(self, "tiny_%d" % (int(t * 5.0) % 2), at(Vector2(rules.x - rules.face * 54.0, rules.feet - 54.0 + sin(t * 5.0) * 6.0)), flip)
@@ -1282,7 +1307,7 @@ func _item_label(it: Dictionary, p: Vector2) -> void:
 	var q := Vector2(at(Vector2(it.x, 0)).x, y)
 	outlined(item_name(it), q, Art.C_GOLD)
 	if it.kind == "gun":
-		outlined("附 1 血" if it.bonus == "heal" else "附子彈 +2", q + Vector2(0, -42), Art.C_TEXT)
+		outlined("附 1 血" if it.bonus == "heal" else "附子彈上限 +2", q + Vector2(0, -42), Art.C_TEXT)
 	var can: bool = rules.gems >= it.price
 	var word := "免費" if it.price == 0 else "%d 寶石" % it.price
 	outlined(word, q + Vector2(0, 42), Art.C_GEM if can else Art.C_MOB)
@@ -1317,22 +1342,36 @@ func _draw_walls() -> void:
 
 ## 結局：牠把吃掉的東西吐出來，縮成小小一隻
 func _draw_ending() -> void:
-	var foot := at(Vector2(Rules.WIDTH / 2.0, rules.cam + 760.0))
+	var foot := Vector2(W / 2.0, Art.snap(H - 270.0))
 	var g := Vector2(0, foot.y)
 	# 出了塔底，外面是晚上的草地
-	Art.box(self, Rect2(WALL, top, W - WALL * 2, H - band - top), Color("29366f"))
-	for i in 40:
-		var star := Vector2(WALL + fmod(i * 157.0 + 30.0, W - WALL * 2), top + fmod(i * 83.0, foot.y - top - 60.0))
+	var x0 := -side - 24.0
+	var wide := W + side * 2.0 + 48.0
+	Art.box(self, Rect2(x0, 0, wide, H), Color("29366f"))
+	for i in 46:
+		var star := Vector2(x0 + fmod(i * 157.0 + 30.0, wide), fmod(i * 83.0, foot.y - 60.0))
 		Art.dot(self, star, 6.0 if i % 5 else 9.0, Art.C_TEXT if int(t * 1.5 + i) % 6 else Art.C_ITEM)
-	Art.puff(self, Vector2(W - 150.0, top + 150.0), 54.0, 0.0)
-	for i in 3:                 # 遠遠的山
+	Art.puff(self, Vector2(W - 150.0, 170.0), 54.0, 0.0)
+	for i in 5:                 # 遠遠的山
 		for j in 24:
 			var half := j * 12.0
-			Art.box(self, Rect2(Art.snap(maxf(WALL, 120.0 + i * 250.0 - half)), Art.snap(foot.y - 170.0 + i % 2 * 40.0 + j * 9.0), minf(half * 2.0, W - WALL - maxf(WALL, 120.0 + i * 250.0 - half)), 9), Color("1a1c2c"))
-	Art.box(self, Rect2(WALL, foot.y + 6.0, W - WALL * 2, H - band - foot.y), Art.C_BG)
+			Art.box(self, Rect2(Art.snap(-130.0 + i * 250.0 - half), Art.snap(foot.y - 170.0 + i % 2 * 40.0 + j * 9.0), half * 2.0, 9), Color("1a1c2c"))
+	# 剛剛待的那座塔，在後面
+	for y in 22:
+		for c in 6:
+			Art.put(self, "t0_brick", Vector2(90.0 + c * 24.0, foot.y - 24.0 - y * 24.0))
+	for c in 4:
+		Art.put(self, "t0_brick", Vector2(90.0 + c * 40.0, foot.y - 24.0 - 22 * 24.0))
+	for y in 4:
+		Art.box(self, Rect2(150.0, foot.y - 480.0 + y * 114.0, 24, 36), Art.C_GOLD if y % 2 == int(t) % 2 else Art.C_BG)
+	Art.box(self, Rect2(x0, foot.y + 6.0, wide, H - foot.y), Art.C_BG)
+	for y in ceili((H - foot.y) / 24.0):
+		for c in ceili(wide / 24.0) + 1:
+			if (c * 7 + y * 5) % 9 < 2:
+				Art.box(self, Rect2(Art.snap(x0 + c * 24.0), Art.snap(foot.y + 40.0 + y * 24.0), 12, 6), Art.C_INK if y % 2 else Art.C_OFF)
 	Art.skin = ""
-	for c in 14:
-		Art.tile(self, area_now, T.STONE, Vector2(WALL + c * 48.0, Art.snap(g.y)), t, c == 0, c == 13, c)
+	for c in ceili(wide / 48.0) + 1:
+		Art.tile(self, 0, T.STONE, Vector2(Art.snap(x0 + c * 48.0), Art.snap(g.y)), t, false, false, c)
 	var drop := maxf(0.0, 1.0 - win_t / 0.7)
 	_draw_player("bounce_0" if win_t < 0.7 or int(win_t * 2.4) % 3 == 0 and win_t > 3.0 else "idle_%d" % (int(t * 3.0) % 2), foot + Vector2(-60, -700.0 * drop * drop), false, Color.WHITE, PX * 2)
 	if win_t > 0.9:

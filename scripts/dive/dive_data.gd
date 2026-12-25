@@ -66,7 +66,7 @@ const RELICS := {
 	R.SPREAD: {"name": "旁邊也射", "icon": "spread", "path": "射", "say": ["每次開槍", "左右多一發"]},
 	R.RICO: {"name": "彈性折射", "icon": "bounce", "path": "射", "say": ["子彈打到", "平台和牆", "會彈起來"]},
 	R.SHARDS: {"name": "碎磚成彈", "icon": "shards", "path": "射", "say": ["磚塊射破後", "碎片會傷人"]},
-	R.CASING: {"name": "熱彈殼", "icon": "casing", "path": "射", "say": ["彈殼往上飛", "也會打到怪"]},
+	R.CASING: {"name": "往上噴", "icon": "casing", "path": "射", "say": ["開槍時傘尖", "往上噴火花", "打得到上面"]},
 	R.DRONE: {"name": "小跟班", "icon": "drone", "path": "射", "say": ["跟著你一起", "開槍", "不用子彈"]},
 	R.BIGMAG: {"name": "大彈匣", "icon": "ammo", "path": "射", "say": ["子彈上限", "多 3 發"], "many": true},
 	R.FOCUS: {"name": "最後一發", "icon": "focus", "path": "射", "say": ["用光子彈的", "那一槍", "會爆炸"]},
@@ -74,7 +74,7 @@ const RELICS := {
 	R.SPIKEBOOT: {"name": "鋼釘鞋", "icon": "spikeboot", "path": "踩", "say": ["有刺的也能踩", "每次離地", "可以踩一隻"]},
 	R.HIGHB: {"name": "彈簧底", "icon": "highb", "path": "踩", "say": ["踩怪彈更高", "離怪獸近時", "不會多彈"]},
 	R.CHAIN: {"name": "連環閃電", "icon": "chain", "path": "踩", "say": ["踩到一隻", "電到最近的", "另外兩隻"]},
-	R.FORK: {"name": "刀叉", "icon": "fork", "path": "踩", "say": ["每踩 10 隻", "補 1 血"]},
+	R.FORK: {"name": "野餐籃", "icon": "fork", "path": "踩", "say": ["不落地", "連踩 5 隻", "補 1 血"]},
 	R.AIRSTEP: {"name": "踏空者", "icon": "airstep", "path": "空中", "say": ["子彈用完", "再按一下", "空中又能跳"]},
 	R.GLIDE: {"name": "緩降傘", "icon": "glide", "path": "空中", "say": ["子彈用完後", "按住", "慢慢飄"]},
 	R.GRAZE: {"name": "蜻蜓點水", "icon": "graze", "path": "空中", "say": ["落地馬上跳", "連擊不會斷"]},
@@ -83,9 +83,9 @@ const RELICS := {
 	R.MAGNET: {"name": "大磁鐵", "icon": "magnet", "path": "寶石", "say": ["遠遠的寶石", "也會飛過來", "怪多掉 1 顆"]},
 	R.PIGGY: {"name": "撲滿", "icon": "piggy", "path": "寶石", "say": ["每過一關", "寶石多四成", "最多 60"]},
 	R.PAIN: {"name": "受虐狂錢包", "icon": "pain", "path": "受傷", "say": ["受傷會噴", "寶石和子彈", "彈藥補滿"]},
-	R.CANDLE: {"name": "蠟燭", "icon": "candle", "path": "受傷", "say": ["受傷後的無敵", "多一倍時間", "還能撞死怪"]},
+	R.CANDLE: {"name": "刺蝟披風", "icon": "candle", "path": "受傷", "say": ["受傷後的無敵", "多一倍時間", "還能撞死怪"]},
 	R.HEART: {"name": "大愛心", "icon": "bigheart", "path": "受傷", "say": ["血量上限", "多 1 格", "再補 1 血"], "many": true},
-	R.APPLE: {"name": "蘋果", "icon": "apple", "path": "受傷", "say": ["補 3 血"], "many": true},
+	R.APPLE: {"name": "草莓蛋糕", "icon": "apple", "path": "受傷", "say": ["補 3 血"], "many": true},
 	R.CHILI: {"name": "辣椒醬", "icon": "chili", "path": "怪獸", "say": ["牠吃到漏掉的", "怪會嗆到", "停下來"]},
 	R.DANGER: {"name": "玩火", "icon": "danger", "path": "怪獸", "say": ["離怪獸很近時", "傷害兩倍", "寶石兩倍"]},
 	R.DODGE: {"name": "驚險", "icon": "dodge", "path": "怪獸", "say": ["躲過牠的招式", "子彈補滿", "牠會愣住"]},
@@ -135,7 +135,7 @@ const ROUTES := {
 const GOODS := {
 	"heal": {"name": "補 1 血", "icon": "heart", "price": 32},
 	"apple": {"name": "補 3 血", "icon": "i_apple", "price": 75},
-	"ammo": {"name": "子彈 +2", "icon": "i_ammo2", "price": 36},
+	"ammo": {"name": "子彈上限 +2", "icon": "i_ammo2", "price": 36},
 	"heart": {"name": "血量上限 +1", "icon": "i_bigheart", "price": 95},
 	"relic": {"name": "", "icon": "", "price": 60},
 	"gun": {"name": "", "icon": "", "price": 0},
@@ -156,7 +156,7 @@ const UNLOCKS := [
 ]
 const HARD_MAX := 5             # 通關後塔長高，最多幾級
 
-enum Cause { BITE, TONGUE, RUBBLE, FOE, SPIKE, ORB, BOSS, FLAME, CLAW }
+enum Cause { BITE, TONGUE, RUBBLE, FOE, SPIKE, ORB, BOSS, FLAME, CLAW, SIDE, FIRE, PENDULUM, HOT }
 ## 死因和下次怎麼辦
 const WHY := {
 	Cause.BITE: ["被吃塔怪咬到了！", "停太久牠就追上來，打倒怪會讓牠後退"],
@@ -165,8 +165,22 @@ const WHY := {
 	Cause.SPIKE: ["踩到尖刺平台了！", "往下射兩發就會碎"],
 	Cause.ORB: ["被砲彈打到了！", "大砲變黃就是要開火了"],
 	Cause.BOSS: ["掉進吃塔怪嘴裡了！", "牠張嘴時往裡面射，不要踩進去"],
+	Cause.SIDE: ["被側面射到了！", "牆上亮起箭頭的那個高度等一下會射"],
+	Cause.FIRE: ["被火球打到了！", "火球從牠嘴裡扇形飛出來，站在空隙"],
+	Cause.PENDULUM: ["被大鐘擺撞到了！", "它來回的時間固定，過了再到中間"],
+	Cause.HOT: ["牠的臉燙到你了！", "冒煙的那半邊要燒起來，換另一邊跳"],
 	Cause.CLAW: ["被大爪子掃到了！", "一直躲在牆邊，牠就會伸爪子過來"],
 	Cause.FLAME: ["被火柱燒到了！", "冒煙的地方等一下會噴火"],
+}
+
+const TIPS := {
+	F.SHELL: "頭盔會擋子彈，要從正上方踩",
+	F.BAT: "牠左右飛得快，等牠到腳下再踩",
+	F.CUCKOO: "小門打開牠就要衝出來，先離開那個高度",
+	F.EMBER: "平台冒火花就是牠要跳起來了",
+	F.GEAR: "齒輪不能踩，要射三發",
+	F.LAVA: "射破會變成兩隻小的，踩就一次解決",
+	F.BOMBS: "踩牠會留下炸彈，引吃塔怪來吃",
 }
 
 
@@ -174,4 +188,6 @@ static func why(cause: int, kind: int) -> Array:
 	if cause != Cause.FOE:
 		return WHY[cause]
 	var n: String = FOES[kind].name if FOES.has(kind) else "怪"
+	if TIPS.has(kind):
+		return ["被%s撞到" % n, TIPS[kind]]
 	return ["被%s撞到" % n, "有刺有火的不能踩，要用射的" if kind in RED else "從正上方踩，或是先射掉"]

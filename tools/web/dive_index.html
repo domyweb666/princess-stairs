@@ -84,7 +84,7 @@ canvas{display:block;outline:none;touch-action:none}
   const fail = err => {
     wait.hidden = false;
     fill.parentNode.hidden = true;
-    note.textContent = '載入失敗，請把這行字傳給 Claude：' + (err && err.message || err);
+    note.textContent = '載入失敗，重新整理再試一次。' + (err && err.message || err);
   };
   try {
     const missing = Engine.getMissingFeatures({threads: false});

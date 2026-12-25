@@ -35,6 +35,17 @@ var pillars: Array = []         # 火柱：[x, 第幾拍噴]
 var gears: Array = []           # 第二區：閉嘴時在臉上滾的齒輪 [x, dir]
 var shots_left := 0
 var age := 0
+var orbs: Array = []            # 要從牆上射的：{left, h, t}
+var beat := 0.0
+var swing := 0.0                # 第二區的大鐘擺現在的角度
+var hot := -1                   # 第三區閉嘴時哪半邊臉要燒：0 左 1 右
+var hot_t := 0
+const SWING := 0.024
+const PIVOT := 640.0            # 鐘擺掛在臉上面多高
+const ROD := 470.0
+const BALL := 30.0
+const ORB_TELL := 36
+const HOT_TELL := 46
 var edge := 0                   # 公主貼在同一邊多久了
 var edge_side := -1
 var claw := {}                  # 躲在牆邊太久，爪子從那面牆掃過來：{side, t}
@@ -73,7 +84,10 @@ func step(r) -> void:
 				r.events.append({"id": "roar", "x": Data.WIDTH / 2.0, "y": y})
 				_go(Mode.SHUT)
 		Mode.SHUT:
-			if t == 1 and area == 1 and round_n > 0:
+			if t == 1 and area == 2:
+				hot = 0 if r.x < Data.WIDTH / 2.0 else 1
+				hot_t = 0
+			if t == 1 and area == 1 and angry():
 				gears = [[40.0, 1]] if r.x > Data.WIDTH / 2.0 else [[Data.WIDTH - 40.0, -1]]   # 從離她遠的那邊滾出來
 			if t > (150 if not angry() else 110) or stomps >= 3 and t > 30:
 				_choose(r)
@@ -101,6 +115,9 @@ func step(r) -> void:
 			if t > 170:
 				r.end_boss()
 			return
+	_orbs(r)
+	_swing(r)
+	_heat(r)
 	_claw(r)
 	_gears(r)
 	_pillars(r)
@@ -112,7 +129,7 @@ func _choose(r) -> void:
 	var pool: Array = [["fan", "tongue"], ["fan", "tongue", "cross"], ["fan", "pillar", "tongue", "suck"]][area]
 	pool = pool.filter(func(m): return m != move)
 	if round_n == 0:
-		pool = ["fan"]
+		pool = [["fan", "cross", "pillar"][area]]        # 每隻的第一招不一樣
 	move = pool[r.rng.randi_range(0, pool.size() - 1)]
 	aim = r.x
 	gears.clear()
@@ -170,9 +187,9 @@ func _attack(r) -> void:
 				shots_left -= 1
 				var left: bool = r.rng.randf() < 0.5
 				var h: float = clampf(r.feet - 20.0, r.cam + 240.0, y - 130.0)
-				r._bolt("orb", 6.0 if left else Data.WIDTH - 6.0, h, 5.2 if left else -5.2, 0.0, 0.0)
-				r._bolt("orb", 6.0 if not left else Data.WIDTH - 6.0, h - 190.0, -4.2 if left else 4.2, 0.0, 0.0)
-				r.events.append({"id": "cannon", "x": 10.0 if left else Data.WIDTH - 10.0, "y": h})
+				orbs.append({"left": left, "h": h, "t": 0, "v": 5.2})
+				orbs.append({"left": not left, "h": h - 190.0, "t": 0, "v": 4.2})
+				r.events.append({"id": "orb_tell", "x": 10.0 if left else Data.WIDTH - 10.0, "y": h})
 		"pillar":
 			if t % 58 == 8 and shots_left > 0:
 				shots_left -= 1
@@ -192,6 +209,46 @@ func _pillars(r) -> void:
 		if on >= 0 and on < 34 and absf(r.x - p[0]) < 34.0 and r.safe <= 0:
 			r._hurt(Cause.FLAME)
 	pillars = pillars.filter(func(p): return age - p[1] < 34)
+
+
+## 牆上先亮箭頭，0.6 秒後才射
+func _orbs(r) -> void:
+	for o in orbs:
+		o.t += 1
+		if o.t == ORB_TELL:
+			r._bolt("orb", 6.0 if o.left else Data.WIDTH - 6.0, o.h, o.v if o.left else -o.v, 0.0, 0.0)
+			r.events.append({"id": "cannon", "x": 10.0 if o.left else Data.WIDTH - 10.0, "y": o.h})
+	orbs = orbs.filter(func(o): return o.t < ORB_TELL)
+
+
+func ball() -> Vector2:
+	return Vector2(Data.WIDTH / 2.0 + sin(swing) * ROD, y - PIVOT + cos(swing) * ROD)
+
+
+## 鐘樓的大鐘擺：一直來回，最低點剛好掃過往嘴裡射的位置
+func _swing(r) -> void:
+	if area != 1 or mode == Mode.ENTER:
+		return
+	beat += SWING * (1.0 if not angry() else 1.2)
+	swing = 0.66 * sin(beat)
+	var b := ball()
+	if r.safe <= 0 and absf(r.x - b.x) < BALL + 8.0 and b.y > r.feet - 48.0 - BALL * 0.7 and b.y < r.feet + BALL * 0.7:
+		r._hurt(Cause.PENDULUM)
+
+
+## 熔岩區：閉嘴時半邊臉會燒起來，先冒煙再燒
+func _heat(r) -> void:
+	if hot < 0:
+		return
+	hot_t += 1
+	if hot_t == HOT_TELL:
+		r.events.append({"id": "pillar", "x": Data.WIDTH * (0.25 if hot == 0 else 0.75), "y": y})
+	if mode != Mode.SHUT and mode != Mode.TELL or hot_t > HOT_TELL + 100:
+		hot = -1
+		return
+	if hot_t >= HOT_TELL and r.safe <= 0 and r.feet > y - 40.0 and (r.x < Data.WIDTH / 2.0) == (hot == 0):
+		r._hurt(Cause.HOT)
+		r.vy = -13.0
 
 
 ## 一直貼著同一面牆，牠就伸爪子過去掃
@@ -326,6 +383,8 @@ func _damage(r, dmg: float, _how: String) -> void:
 	tongue = 0.0
 	pillars.clear()
 	claw = {}
+	orbs.clear()
+	hot = -1
 	gears.clear()
 	r.bolts.clear()
 	_go(Mode.DYING)

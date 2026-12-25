@@ -77,11 +77,11 @@ def bg(area):
                         continue
                     q = (wx + x, (wy + y) % 512)
                     if edge:
-                        px[q] = (44, 26, 36, 255)
+                        px[q] = (30, 20, 38, 255)
                     elif y > wh - 26:       # 底下積一池
-                        px[q] = (128, 52, 44, 255) if y == wh - 26 or (x + y) % 11 == 0 else (96, 34, 42, 255)
+                        px[q] = (72, 34, 60, 255) if y == wh - 26 or (x + y) % 11 == 0 else (48, 22, 46, 255)
                     elif 8 <= x <= 17:
-                        px[q] = (120, 48, 42, 255) if (x in (10, 14) and (y // 5 + x) % 3) else (84, 30, 40, 255)
+                        px[q] = (70, 32, 58, 255) if (x in (10, 14) and (y // 5 + x) % 3) else (44, 20, 44, 255)
                     else:
                         px[q] = (16, 6, 12, 255)
     return im
@@ -162,9 +162,15 @@ def main():
     for n in [k for k in parts if k.split("_")[0] in ("beast", "boss") and "tongue" not in k and "fire" not in k and "gears" not in k]:
         parts["1" + n] = swap(parts[n], {"r": "b", "p": "n", "o": "B"})
         parts["2" + n] = swap(parts[n], {"r": "o", "p": "r", "o": "y"})
+        if n == "boss_open":        # 嘴裡的舌頭還是紅的
+            old, blue = parts[n], parts["1" + n]
+            for y in range(8, 64):
+                for x in range(66, 158):
+                    if old.getpixel((x, y)) == RGBA["o"]:
+                        blue.putpixel((x, y), RGBA["o"])
     # 能踩的怪不用紅色系，紅的一律不能踩。每一區換一個顏色：黃、綠、灰白
     soft = ("slime", "jelly", "bat", "shell", "bombs", "cannon", "cuckoo")
-    look = [{"o": "y", "r": "o", "y": "w"}, {"o": "l", "r": "g", "y": "w"}, {"o": "s", "r": "d", "y": "w"}]
+    look = [{"o": "y", "r": "o", "y": "w"}, {"o": "l", "r": "g", "y": "w"}, {"o": "w", "r": "s", "y": "c"}]
     for n in [k for k in parts if k.split("_")[0] in soft]:
         src = parts[n]
         for a in (2, 1, 0):
