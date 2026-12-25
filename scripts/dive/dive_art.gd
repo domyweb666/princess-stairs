@@ -90,6 +90,25 @@ static func ring(ci: CanvasItem, c: Vector2, r: float, k: float) -> void:
 		dot(ci, c + Vector2.from_angle(TAU * i / 20.0) * now, 12.0 - 6.0 * roundf(k), RING[mini(2, int(k * 3.0))])
 
 
+## 打倒的那一下：白色一大團，馬上縮成金色，再散掉
+static func puff(ci: CanvasItem, c: Vector2, r: float, k: float) -> void:
+	if k > 0.7:
+		return
+	var now := snap(r * (1.0 if k < 0.3 else 0.72))
+	var hole := 0.0 if k < 0.3 else snap(now * (k - 0.3) * 2.2)
+	var y := -now
+	while y < now:
+		var half := snap(sqrt(maxf(0.0, now * now - (y + PX * 0.5) * (y + PX * 0.5))))
+		var gap := 0.0 if absf(y) >= hole else snap(sqrt(hole * hole - y * y))
+		var col := C_TEXT if k < 0.22 else C_GOLD
+		if gap <= 0.0:
+			box(ci, Rect2(snap(c.x) - half, snap(c.y + y), half * 2.0, PX), col)
+		else:
+			box(ci, Rect2(snap(c.x) - half, snap(c.y + y), half - gap, PX), col)
+			box(ci, Rect2(snap(c.x) + gap, snap(c.y + y), half - gap, PX), col)
+		y += PX
+
+
 static func gem(ci: CanvasItem, c: Vector2, t: float, n: int) -> void:
 	mid(ci, "gem" if int(t * 6.0 + n) % 5 != 0 else "gem_1", c)
 
@@ -153,7 +172,7 @@ static func _belt(ci: CanvasItem, id: String, _cut: Rect2, at: Vector2, left: bo
 ## 子彈：一串方塊，頭亮尾暗
 static func shot(ci: CanvasItem, p: Vector2, dir: Vector2, big: int, long := 5) -> void:
 	var c: Array = SHOT[mini(big, 3)]
-	var w := 9.0 + big * 3.0
+	var w := 12.0 + big * 3.0
 	for i in long:
 		dot(ci, p - dir * (i * 9.0), w if i < 3 else w - 3.0, c[0] if i < 2 else (c[1] if i < 4 else c[2]))
 

@@ -68,6 +68,7 @@ var gem_t := 0.0
 var bits: Array = []
 var pops: Array = []
 var rings: Array = []
+var puffs: Array = []
 var falls: Array = []
 var trail: Array = []
 var beams: Array = []
@@ -163,7 +164,7 @@ func new_run(go := true) -> void:
 	area_now = rules.area()
 	steer.clear()
 	firing.clear()
-	for a in [bits, pops, rings, falls, trail, beams, zaps]:
+	for a in [bits, pops, rings, puffs, falls, trail, beams, zaps]:
 		a.clear()
 	if auto.has("auto"):
 		screen = Screen.RUN
@@ -755,7 +756,8 @@ func _combo(e: Dictionary, p: Vector2) -> void:
 func _killed(e: Dictionary, p: Vector2) -> void:
 	var red: bool = e.kind in Data.RED
 	var c: Color = Art.C_HURT if red else (Art.C_DIM if e.kind in [F.SHELL, F.CANNON] else Art.C_MOB)
-	_burst(p, c, 12, 620)
+	_burst(p, c, 18, 680, 3)
+	puffs.append({"p": p, "r": 42.0 if e.how == "stomp" or red else 33.0, "t": 0.0})
 	_burst(p, Art.C_TEXT, 5, 420)
 	falls.append({"p": p, "v": Vector2(randf_range(-240, 240), 520.0 if e.how in ["stomp", "shot"] else -200.0), "t": 0.0, "kind": e.kind})
 	if e.how == "stomp":
@@ -842,6 +844,9 @@ func _animate(delta: float) -> void:
 	for q in pops:
 		q.t += delta
 	pops = pops.filter(func(q): return q.t < 0.8)
+	for q in puffs:
+		q.t += delta
+	puffs = puffs.filter(func(q): return q.t < 0.13)
 	for q in rings:
 		q.t += delta
 	rings = rings.filter(func(q): return q.t < 0.26)
@@ -907,6 +912,8 @@ func _draw() -> void:
 	if screen != Screen.TITLE:
 		_draw_foes()
 	_draw_shots()
+	for q in puffs:
+		Art.puff(self, at(q.p), q.r, q.t / 0.13)
 	for q in rings:
 		Art.ring(self, at(q.p), q.r, q.t / 0.26)
 	if rules.phase == Phase.WIN:
