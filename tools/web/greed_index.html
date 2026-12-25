@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>公主下樓梯：貪心灰盒試玩版</title>
+<meta name="claude:search" content="直式小遊戲的網頁試玩版。公主一層一層往下掉，天花板尖刺一直追；平台是純色方塊，有石板、碎板、刺板、彈簧、祭壇五種。踩刺會扣血但拿得到金幣，祭壇三選一拿詞條，金幣可以多買一個。玩法像小朋友下樓梯加 Roguelike。">
+<style>
+html,body{margin:0;height:100%;background:#0b0f1e;color:#f4f4f4;font:17px/1.6 -apple-system,"PingFang TC","Noto Sans TC",sans-serif;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#stage{position:fixed;inset:0;display:flex;justify-content:center;align-items:center}
+canvas{display:block;outline:none;touch-action:none}
+#wait{position:fixed;inset:0;background:#0b0f1e;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:24px;text-align:center}
+#wait h1{font-size:34px;line-height:1.2;margin:0;color:#ffcd4a}
+#wait p{margin:0;max-width:22em;color:#b9c4de}
+#bar{width:min(280px,70vw);height:12px;background:#1d2647}
+#fill{height:100%;width:0;background:#ff4d5e}
+#wait[hidden]{display:none}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="canvas" tabindex="0"></canvas></div>
+<div id="wait">
+<h1>公主下樓梯</h1>
+<div id="bar"><div id="fill"></div></div>
+<p id="note">正在載入，大約 __MB__ MB</p>
+</div>
+<script>
+// 灰盒用的合成音效，沒有音檔。遊戲呼叫 greedSound.play(名字)；出錯就安靜，不影響遊戲
+{
+  let ctx = null;
+  const wake = () => {
+    try {
+      ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state !== 'running') ctx.resume();
+    } catch (e) { ctx = null; }
+  };
+  for (const x of ['pointerdown', 'pointerup', 'touchend', 'keydown']) addEventListener(x, wake, true);
+  // [波形, 起始頻率, 結束頻率, 秒, 音量, 晚幾秒]
+  const S = {
+    coin: [['square', 988, 988, .06, .05, 0], ['square', 1319, 1319, .16, .05, .06]],
+    jackpot: [0, 1, 2, 3, 4, 5].map(i => ['square', 784 + i * 170, 784 + i * 170, .09, .05, i * .05]),
+    hurt: [['sawtooth', 320, 70, .28, .12, 0]],
+    block: [['triangle', 900, 300, .2, .14, 0]],
+    shield: [['sine', 520, 1040, .22, .14, 0]],
+    spring: [['sine', 240, 760, .2, .16, 0]],
+    wave: [['sawtooth', 200, 1200, .3, .07, 0], ['square', 1175, 1175, .14, .04, .16]],
+    crack: [['square', 150, 110, .05, .06, 0]],
+    break: [['sawtooth', 180, 50, .16, .08, 0]],
+    jump: [['square', 500, 1000, .12, .06, 0]],
+    land: [['triangle', 130, 80, .05, .1, 0]],
+    altar: [0, 1, 2].map(i => ['triangle', [523, 659, 784][i], [523, 659, 784][i], .3, .1, i * .09]),
+    relic: [0, 1, 2, 3].map(i => ['square', [523, 659, 784, 1047][i], [523, 659, 784, 1047][i], .14, .05, i * .07]),
+    reveal: [['triangle', 300, 900, .4, .08, 0]],
+    dead: [['sawtooth', 440, 55, .8, .1, 0]]
+  };
+  window.greedSound = {play: id => {
+    if (!ctx || ctx.state !== 'running' || !S[id]) return;
+    try {
+      for (const [type, from, to, len, vol, late] of S[id]) {
+        const o = ctx.createOscillator(), g = ctx.createGain(), at = ctx.currentTime + late;
+        o.type = type;
+        o.frequency.setValueAtTime(from, at);
+        o.frequency.exponentialRampToValueAtTime(to, at + len);
+        g.gain.setValueAtTime(vol, at);
+        g.gain.exponentialRampToValueAtTime(.0001, at + len);
+        o.connect(g).connect(ctx.destination);
+        o.start(at);
+        o.stop(at + len + .02);
+      }
+    } catch (e) {}
+  }};
+}
+</script>
+<script src="index.js"></script>
+<script>
+{
+  const canvas = document.getElementById('canvas'), wait = document.getElementById('wait');
+  const note = document.getElementById('note'), fill = document.getElementById('fill');
+  // 手機鋪滿，電腦維持直式比例
+  const fit = () => {
+    const h = innerHeight, w = innerWidth / h > 0.62 ? Math.round(h * 0.5625) : innerWidth;
+    const d = Math.min(devicePixelRatio || 1, 2);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.width = Math.round(w * d);
+    canvas.height = Math.round(h * d);
+  };
+  fit();
+  addEventListener('resize', fit);
+  document.addEventListener('touchmove', e => e.preventDefault(), {passive: false});
+  const fail = err => {
+    wait.hidden = false;
+    fill.parentNode.hidden = true;
+    note.textContent = '載入失敗，請把這行字傳給 Claude：' + (err && err.message || err);
+  };
+  try {
+    const missing = Engine.getMissingFeatures({threads: false});
+    if (missing.length) throw new Error('瀏覽器少了 ' + missing.join('、'));
+    const engine = new Engine({
+      executable: 'index', canvas, canvasResizePolicy: 0, focusCanvas: true, experimentalVK: false,
+      args: ['--audio-driver', 'Dummy'], gdextensionLibs: [],
+      fileSizes: {'index.pck': __PCK__, 'index.wasm': __WASM__}
+    });
+    engine.startGame({onProgress: (now, all) => {
+      if (all > 0) fill.style.width = Math.min(100, now / all * 100) + '%';
+    }}).then(() => { wait.hidden = true; canvas.focus(); }, fail);
+  } catch (err) { fail(err); }
+}
+</script>
+</body>
+</html>
