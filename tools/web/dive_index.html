@@ -34,7 +34,7 @@ canvas{display:block;outline:none;touch-action:none}
   let memory = '';                                  // 瀏覽器不給存的時候，至少這次開著還記得
   window.diveHost = {
     touch: matchMedia('(pointer: coarse)').matches,
-    debug: q.has('debug'), pilot: q.has('pilot') ? q.get('pilot') || 'normal' : '', start: +q.get('start') || 0, state: '',
+    debug: q.has('debug'), pilot: q.has('pilot') ? q.get('pilot') || 'normal' : '', start: +q.get('start') || 0, hp: +q.get('hp') || 0, state: '',
     load: () => { try { return localStorage.getItem(KEY) || memory; } catch (e) { return memory; } },
     store: s => { memory = s; try { localStorage.setItem(KEY, s); } catch (e) {} }
   };

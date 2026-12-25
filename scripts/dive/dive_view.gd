@@ -1623,6 +1623,8 @@ func _draw_ending() -> void:
 
 ## 網址外殼打開 debug 才會送：現在的狀態，讓自動測試知道畫面上發生什麼
 func _tell_host() -> void:
+	if int(js.hp) > 0 and rules.hp > 0:      # ?debug&hp=1：血一直補滿，讓自動測試走得到最後
+		rules.hp = rules.max_hp
 	js.state = JSON.stringify({"screen": screen, "phase": rules.phase, "paused": paused, "tick": rules.tick, "hp": rules.hp, "floor": rules.floor_n(), "stage": rules.stage_name(), "x": rules.x, "feet": rules.feet, "vy": rules.vy,
 		"ammo": rules.ammo, "combo": rules.combo, "gems": rules.gems, "boss": rules.boss != null, "frozen": rules.frozen, "resting": rules.resting, "gun": rules.gun, "fps": Engine.get_frames_per_second(), "mem": Performance.get_monitor(Performance.MEMORY_STATIC),
 		"objs": Performance.get_monitor(Performance.OBJECT_COUNT), "nodes": Performance.get_monitor(Performance.OBJECT_NODE_COUNT), "buttons": ui.where(), "runs": save.runs, "goal": _bot_goal()})
