@@ -161,11 +161,11 @@ enum Cause { BITE, TONGUE, RUBBLE, FOE, SPIKE, ORB, BOSS, FLAME, CLAW, SIDE, FIR
 const WHY := {
 	Cause.BITE: ["被吃塔怪咬到了！", "停太久牠就追上來，打倒怪會讓牠後退"],
 	Cause.TONGUE: ["被舌頭舔到了！", "口水滴下來的那一直線要趕快離開"],
-	Cause.RUBBLE: ["被磚頭砸到了！", "上面有箭頭的地方會掉磚頭"],
+	Cause.RUBBLE: ["被磚頭砸到了！", "紅色驚嘆號下面會掉磚頭"],
 	Cause.SPIKE: ["踩到尖刺平台了！", "往下射兩發就會碎"],
 	Cause.ORB: ["被砲彈打到了！", "大砲變黃就是要開火了"],
 	Cause.BOSS: ["掉進吃塔怪嘴裡了！", "牠張嘴時往裡面射，不要踩進去"],
-	Cause.SIDE: ["被側面射到了！", "牆上亮起箭頭的那個高度等一下會射"],
+	Cause.SIDE: ["被側面射到了！", "牆上閃紅光的那個高度等一下會射"],
 	Cause.FIRE: ["被火球打到了！", "火球從牠嘴裡扇形飛出來，站在空隙"],
 	Cause.PENDULUM: ["被大鐘擺撞到了！", "它來回的時間固定，過了再到中間"],
 	Cause.HOT: ["牠的臉燙到你了！", "冒煙的那半邊要燒起來，換另一邊跳"],

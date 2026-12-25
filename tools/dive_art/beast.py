@@ -453,6 +453,24 @@ def make():
         save(f"beast_icon_{s}", icon(s))
     save("tiny_0", tiny(0))
     save("tiny_1", tiny(1))
+    # 結局：吃飽了，瞇著眼笑，顏色跟最後那隻一樣
+    im = art("""
+..o.......o....
+.ooo.....ooo...
+.oooooooooooo..
+oooyoooooooooo.
+ooowooooowooor.
+oowowooowowoor.
+ooooooooooooro.
+.ookwkkkkwkor..
+.oooKooooookr..
+..rroookkorrr..
+..yy.....yy....
+""".replace("K", "o"))
+    for i in range(2):
+        out = new(15, 12)
+        put(out, im, (0, i))
+        save(f"tiny_h{i}", out)
 
 
 if __name__ == "__main__":

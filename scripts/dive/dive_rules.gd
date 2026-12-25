@@ -347,6 +347,10 @@ func _spawn(kind: int, at: Vector2) -> Foe:
 		f.t = 0
 	elif kind == F.EMBER:
 		f.t = 0
+	if kind in [F.BALL, F.GHOST]:            # 不能踩的不要疊在能踩的身上
+		for o: Foe in foes:
+			if Data.FOES[o.kind].stomp > 0.0 and absf(o.x - f.x) < 64.0 and absf(o.y - f.y) < 54.0:
+				f.x = clampf(o.x + (72.0 if (f.x >= o.x and o.x < WIDTH - 100.0) or o.x < 100.0 else -72.0), 40.0, WIDTH - 40.0)
 	f.ox = f.x
 	f.oy = f.y
 	foes.append(f)

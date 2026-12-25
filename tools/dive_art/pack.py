@@ -147,6 +147,16 @@ def main():
     parts["i_blast"] = load("items/power_blast.png")
     for n in ("heart", "heart_off", "hand", "logo", "music", "music_off", "sfx", "sfx_off", "dress", "cup"):
         parts[n] = load(f"ui/{n}.png")
+    # 公主的剪影，外面多一格：連擊時當金邊和殘影，公主本人永遠是原色
+    for n in [k for k in parts if k.startswith("p_")]:
+        src = parts[n]
+        im = new(src.width + 2, src.height + 2)
+        for y in range(src.height):
+            for x in range(src.width):
+                if src.getpixel((x, y))[3]:
+                    for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
+                        im.putpixel((x + 1 + dx, y + 1 + dy), RGBA["w"])
+        parts["o" + n] = im
     parts["dot"] = Image.new("RGBA", (4, 4), RGBA["w"])
     # 被打到那幾格要整隻變白的
     for n in list(parts):

@@ -1045,6 +1045,19 @@ cwc
 ccc
 .c.
 """))
+    save("warn", art("""
+.wwwww.
+.wrrrw.
+.wrrrw.
+.wrrrw.
+.wrrrw.
+.wrrrw.
+.wwrww.
+..www..
+.wwrww.
+.wrrrw.
+.wwrww.
+"""))
     save("arrow", art("""
 yyyyyyyyyyy
 .yyyyyyyyy.

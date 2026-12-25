@@ -71,7 +71,10 @@ var pops: Array = []
 var rings: Array = []
 var puffs: Array = []
 var falls: Array = []
+var banner_low := false
 var trail: Array = []
+const TRAIL := [Color("3b5dc9"), Color("29366f"), Color("29366f")]     # 藍色的影子：紅的留給不能踩的東西
+const OUTSIDE := Color(0.45, 0.45, 0.5)  # 寬螢幕兩側的牆壓暗
 var beams: Array = []
 var zaps: Array = []
 var flash_t := 0.0              # 怪獸或首領被打到，整張臉白一下
@@ -598,8 +601,12 @@ func _effects() -> void:
 				pop("子彈上限 +%d" % e.n, p + Vector2(0, 90), Art.C_GOLD)
 				sound.play("heal")
 			"pay":
-				pay_t = 0.0
-				pay = e
+				if rules.beast.y > rules.cam + 30.0:     # 牙齒在畫面上：寫小字在她頭上，不擋下面
+					if e.tier > 0:
+						pop("%d 連擊！ +%d" % [e.n, e.gems], p + Vector2(0, -130), Art.C_GOLD)
+				else:
+					pay_t = 0.0
+					pay = e
 				if e.tier > 0:
 					rings.append({"p": p, "r": 90.0 + e.tier * 50.0, "t": 0.0})
 					shake(0.25 + e.tier * 0.1)
@@ -612,7 +619,7 @@ func _effects() -> void:
 				heart_t = 1.2
 				_burst(p + Vector2(0, -24), Art.C_HURT, 24, 640)
 				if rules.hp > 0:
-					pop("最後一格血！" if rules.hp == 1 else "-1 血", p + Vector2(0, -110), Art.C_TEXT)
+					pop("最後一格血！" if rules.hp == 1 else "-1 血", p + Vector2(130.0 if p.x < W / 2.0 else -130.0, -30.0), Art.C_TEXT)
 				if e.cause == Rules.Cause.BITE:
 					_bite_bits()
 					sound.play("bite")
@@ -737,7 +744,7 @@ func _effects() -> void:
 				shake(0.2)
 				var it: Dictionary = e.item
 				if it.kind == "gun":
-					_say(Data.GUNS[it.gun].name, "".join(Data.GUNS[it.gun].say), true)
+					_say(Data.GUNS[it.gun].name, "，".join(Data.GUNS[it.gun].say), true)
 				elif it.kind == "relic":
 					_say(Data.RELICS[it.relic].name, "".join(Data.RELICS[it.relic].say), true)
 				sound.play("take")
@@ -813,7 +820,7 @@ func _combo(e: Dictionary, p: Vector2) -> void:
 	combo_pop = 1.0
 	if e.up:
 		var words := ["", "子彈變強！", "子彈貫穿！", "全開！"]
-		pop(words[e.tier], p + Vector2(0, -130), Art.C_GOLD)
+		pop(words[e.tier], p + Vector2(0, -190), Art.C_GOLD)
 		rings.append({"p": p, "r": 120.0 + e.tier * 30.0, "t": 0.0})
 		sound.play("tier", e.tier)
 
@@ -858,6 +865,7 @@ func _bite_bits() -> void:
 ## brief：撿到東西時用，縮在上緣一條，不擋畫面
 func _say(big: String, small: String, brief := false) -> void:
 	banner = [big, small, brief]
+	banner_low = rules.boss == null and rules.beast.y > rules.cam + 60.0
 	banner_t = 1.6 if brief else 1.3
 
 
@@ -928,7 +936,7 @@ func _animate(delta: float) -> void:
 	if screen != Screen.RUN or rules.phase != Phase.PLAY:
 		return
 	trail.push_front(Vector2(rules.x, rules.feet))
-	if trail.size() > 9:
+	if trail.size() > 12:
 		trail.pop_back()
 	var b := rules.beast
 	if b.active() and not rules.frozen:
@@ -1259,14 +1267,20 @@ func _draw_player(pose: String, foot: Vector2, flip: bool, tint := Color.WHITE, 
 	Art.stand(self, "p_%s_%s" % [rules.opts.outfit if outfit == "" else outfit, pose], foot, flip, zoom, tint)
 
 
+## 剪影比本人大一圈
+func _draw_shade(pose: String, foot: Vector2, flip: bool, c: Color) -> void:
+	Art.stand(self, "op_%s_%s" % [rules.opts.outfit, pose], foot + Vector2(0, PX), flip, PX, c)
+
+
 func _draw_hero() -> void:
 	var pose := _hero_pose()
 	var p := at(Vector2(rules.x, rules.feet))
 	var flip := rules.face < 0
 	var tr := rules.tier()
 	if tr > 0:                  # 連擊越高殘影越長
-		for i in range(mini(trail.size() - 1, 2 + tr * 2) if not rules.frozen else 0, 1, -2):
-			_draw_player(pose, at(trail[i]), flip, [Art.C_GOLD, Art.C_GOLD, Art.C_MOB, Art.C_HURT][mini(i / 2 - 1, 3)])
+		for i: int in ([] if rules.frozen or rules.grounded else [11, 8, 5].slice(3 - tr)):
+			if i < trail.size() and trail[i].distance_to(trail[0]) > 42.0:
+				_draw_shade(pose, at(trail[i]), flip, TRAIL[i / 3 - 1])
 	if rules.has(Data.R.DRONE):
 		Art.mid(self, "tiny_%d" % (int(t * 5.0) % 2), at(Vector2(rules.x - rules.face * 54.0, rules.feet - 54.0 + sin(t * 5.0) * 6.0)), flip)
 	var dry: bool = rules.ammo < Data.GUNS[rules.gun].cost
@@ -1277,7 +1291,9 @@ func _draw_hero() -> void:
 		Art.stand(self, um + ("2" if open > 0.45 or rules.gliding else ("1" if open > 0.05 else "0")), p + Vector2(0, 33), flip)
 	if rules.safe <= 0 or pose.begins_with("dying") or (rules.tick / 4) % 2 == 0:
 		var hot := rules.hot()
-		_draw_player(pose, p, flip, Art.C_GOLD if (tr > 0 or hot) and rules.tick / 3 % 2 == 0 else Color.WHITE)
+		if tr > 0 or hot:       # 變強了：外面一圈亮邊，公主本人不變色
+			_draw_shade(pose, p, flip, Art.C_GOLD if tr < 3 else Art.C_TEXT)
+		_draw_player(pose, p, flip)
 	if muzzle > 0.0 and rules.gun != "laser":
 		Art.stand(self, "flash_%d" % (0 if muzzle > 0.5 else 1), p + Vector2(0, 54))
 	if screen == Screen.TITLE:
@@ -1328,8 +1344,8 @@ func _draw_walls() -> void:
 		Art.put(self, a + "wall_l%d" % v, Vector2(0, y))
 		Art.put(self, a + "wall_r%d" % v, Vector2(W - TILE, y))
 		for i in out:
-			Art.put(self, a + "brick", Vector2(-TILE * (i + 1), y))
-			Art.put(self, a + "brick", Vector2(W + TILE * i, y))
+			Art.put(self, a + "brick", Vector2(-TILE * (i + 1), y), PX, false, OUTSIDE)
+			Art.put(self, a + "brick", Vector2(W + TILE * i, y), PX, false, OUTSIDE)
 	if area_now == 2:           # 岩漿沿著兩邊的牆流下來
 		for s in 2:
 			var x: float = 9.0 if s == 0 else W - 15.0
@@ -1340,7 +1356,7 @@ func _draw_walls() -> void:
 				Art.box(self, Rect2(x, Art.snap(y + 90.0), PX * 2, 36), Art.C_GOLD)
 	for c in range(-out - 1, 31 + out):
 		for r in ceili((top + 60.0) / TILE):
-			Art.put(self, a + "brick", Vector2(c * TILE, top - TILE * (r + 1)))
+			Art.put(self, a + "brick", Vector2(c * TILE, top - TILE * (r + 1)), PX, false, OUTSIDE if c < 0 or c >= 30 else Color.WHITE)
 
 
 ## 結局：牠把吃掉的東西吐出來，縮成小小一隻
@@ -1352,7 +1368,7 @@ func _draw_ending() -> void:
 	var wide := W + side * 2.0 + 48.0
 	Art.box(self, Rect2(x0, 0, wide, H), Color("29366f"))
 	for i in 46:
-		var star := Vector2(x0 + fmod(i * 157.0 + 30.0, wide), fmod(i * 83.0, foot.y - 60.0))
+		var star := Vector2(x0 + fposmod(sin(i * 12.9898 + 4.0) * 43758.5453, 1.0) * wide, fposmod(sin(i * 78.233 + 1.0) * 24634.6345, 1.0) * (foot.y - 200.0))
 		Art.dot(self, star, 6.0 if i % 5 else 9.0, Art.C_TEXT if int(t * 1.5 + i) % 6 else Art.C_ITEM)
 	Art.puff(self, Vector2(W - 150.0, 170.0), 54.0, 0.0)
 	for i in 5:                 # 遠遠的山
@@ -1380,15 +1396,15 @@ func _draw_ending() -> void:
 	if win_t > 0.9:
 		var k := clampf((win_t - 0.9) / 0.5, 0.0, 1.0)
 		var hop := absf(sin(win_t * 7.0)) * 24.0 if win_t > 2.6 else 0.0
-		Art.stand(self, "tiny_%d" % (int(t * 4.0) % 2), foot + Vector2(84, -500.0 * (1.0 - k) * (1.0 - k) - hop), true, PX * 2)
+		Art.stand(self, "tiny_h%d" % (int(t * 4.0) % 2), foot + Vector2(84, -500.0 * (1.0 - k) * (1.0 - k) - hop), true, PX * 2)
 	for i in 22:                # 吐出來的寶石一直掉
 		var y := fposmod(win_t * (240.0 + i % 5 * 40.0) - i * 90.0, foot.y - top)
 		if win_t * 300.0 > i * 60.0:
 			Art.gem(self, Vector2(WALL + fmod(i * 131.0, Rules.WIDTH), top + y), t, i)
 	if win_t > 1.7:
-		outlined("牠只是肚子餓", Vector2(W / 2.0, foot.y - 330.0), Art.C_TEXT, 72)
+		outlined("牠只是肚子餓", Vector2(W / 2.0, foot.y - 700.0), Art.C_TEXT, 72)
 	if win_t > 3.0:
-		outlined("公主回到地面了", Vector2(W / 2.0, foot.y - 270.0), Art.C_GOLD)
+		outlined("公主回到地面了", Vector2(W / 2.0, foot.y - 640.0), Art.C_GOLD)
 
 
 # ---------- 給瀏覽器測試用 ----------

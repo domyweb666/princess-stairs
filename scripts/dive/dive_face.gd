@@ -153,7 +153,7 @@ static func tells_front(v, py: float) -> void:
 	var b = v.rules.beast
 	if b.mode == b.Mode.TELL and b.move == "spit" and b.t % 12 < 8:
 		for d in b.drops:
-			Art.stand(v, "arrow", Vector2(X0 + d, maxf(py, v.top) + 66.0), false, PX * 2)
+			Art.stand(v, "warn", Vector2(X0 + d, maxf(py, v.top) + 84.0), false, PX * 2)
 
 
 static func gate(v) -> void:
@@ -242,7 +242,7 @@ static func boss(v) -> void:
 			for i in 3:
 				var ax := X0 + (30.0 + i * 54.0 if left else Data.WIDTH - 30.0 - i * 54.0)
 				if k / 6 % 2 == 0:
-					Art.stand(v, "arrow", Vector2(ax, y - 60.0), false, PX * 2)
+					Art.stand(v, "warn", Vector2(ax, y - 60.0), false, PX * 2)
 		else:
 			out = b.CLAW_FAR + 20.0 if k < b.CLAW_TELL + 16 else lerpf(b.CLAW_FAR + 20.0, -40.0, clampf((k - b.CLAW_TELL - 16) / 16.0, 0.0, 1.0))
 		var rise: float = clampf((k - b.CLAW_TELL) / 14.0, 0.0, 1.0)
@@ -273,7 +273,7 @@ static func boss(v) -> void:
 				Art.dot(v, Vector2(fx, y - fposmod(v.t * 90.0 + i * 37.0, 80.0)), 12.0 if i % 2 else 9.0, Art.C_DIM if i % 3 else Art.C_STONE)
 		if not on and b.hot_t / 6 % 2 == 0:
 			for i in 3:
-				Art.stand(v, "arrow", Vector2(hx + 70.0 + i * 98.0, y - 60.0), false, PX * 2)
+				Art.stand(v, "warn", Vector2(hx + 70.0 + i * 98.0, y - 60.0), false, PX * 2)
 	for o in b.orbs:            # 牆上要射的地方
 		var oy: float = y - b.y + o.h
 		var ox := X0 if o.left else X0 + Data.WIDTH
@@ -281,7 +281,7 @@ static func boss(v) -> void:
 		var k: float = o.t / float(b.ORB_TELL)
 		for i in 5:
 			var w := Art.snap(9.0 + i * 6.0)
-			Art.box(v, Rect2(Art.snap(ox + d * (36.0 - i * 6.0) - (0.0 if o.left else 6.0)), Art.snap(oy - w / 2.0), 6, w), Art.C_GOLD if o.t / 5 % 2 else Art.C_MOB)
+			Art.box(v, Rect2(Art.snap(ox + d * (36.0 - i * 6.0) - (0.0 if o.left else 6.0)), Art.snap(oy - w / 2.0), 6, w), Art.C_HURT if o.t / 5 % 2 else Art.C_MOB)
 		Art.box(v, Rect2(X0, Art.snap(oy), Data.WIDTH * k if o.left else Data.WIDTH, PX), Art.C_MOB) if o.left else Art.box(v, Rect2(X0 + Data.WIDTH * (1.0 - k), Art.snap(oy), Data.WIDTH * k, PX), Art.C_MOB)
 	for g in b.gears:
 		Art.mid(v, "gear_%d" % (int(v.t * 12.0) % 2), Vector2(X0 + g[0], y - 21.0))

@@ -326,9 +326,11 @@ func _hud() -> void:
 	if view.pay_t < 1.0 and r.phase == Phase.PLAY and not view.pay.is_empty() and view.banner_t <= 0.0:
 		_payout()
 	if view.banner_t > 0.0 and r.phase == Phase.PLAY:
+		var big := 72
 		var by: float = view.top + 150.0 if r.boss == null else view.top + 220.0
-		if r.beast.y > r.cam + 60.0 and r.boss == null:
-			by = view.top + 690.0
+		if view.banner_low:
+			big = 36            # 牙齒在畫面上：寫小字，放在最底下，不擋落點
+			by = view.H - view.band - 150.0
 		if view.banner[2]:
 			var bar := Rect2(24.0, view.top + 51.0, W - 48.0, 102.0)
 			draw_rect(bar, C_BG)
@@ -336,9 +338,9 @@ func _hud() -> void:
 			_text(view.banner[0], W / 2, bar.position.y + 6.0, C_GOLD)
 			_text(view.banner[1], W / 2, bar.position.y + 51.0)
 			return
-		_text(view.banner[0], W / 2, by, C_TEXT, 72, 0, true)
+		_text(view.banner[0], W / 2, by, C_TEXT, big, 0, true)
 		if view.banner[1] != "":
-			_text(view.banner[1], W / 2, by + 87.0, C_GOLD, 36, 0, true)
+			_text(view.banner[1], W / 2, by + (87.0 if big == 72 else 45.0), C_GOLD, 36, 0, true)
 
 
 func _boss_bar(r: Rules) -> void:
@@ -353,8 +355,6 @@ func _boss_bar(r: Rules) -> void:
 func _payout() -> void:
 	var p: Dictionary = view.pay
 	var y: float = view.top + 170.0
-	if view.rules.beast.y > view.rules.cam + 30.0:     # 牙齒在畫面上就放到公主下面，不要蓋住
-		y = view.top + 640.0
 	if p.tier > 0:
 		_text("%d 連擊！" % p.n, W / 2, y - (9.0 if view.pay_t < 0.08 else 0.0), C_TEXT, 72, 0, true)
 		y += 87.0
@@ -661,7 +661,7 @@ func _over() -> void:
 	var pose := ("bounce_0" if hop > 9.0 else "idle_0") if party else ("dying_2" if a < 0.5 else "dying_1")
 	Art.stand(self, "p_%s_%s" % [r.opts.outfit, pose], Vector2(W / 2 - (54.0 if o.win else 0.0), foot - hop), false, PX * 2)
 	if o.win:
-		Art.stand(self, "tiny_%d" % (int(t * 4.0) % 2), Vector2(W / 2 + 63.0, foot - absf(sin(a * 6.0 + 1.0)) * 27.0), true, PX * 2)
+		Art.stand(self, "tiny_h%d" % (int(t * 4.0) % 2), Vector2(W / 2 + 63.0, foot - absf(sin(a * 6.0 + 1.0)) * 27.0), true, PX * 2)
 	# 比紀錄
 	var b := Rect2(MARGIN, foot + 39.0, W - MARGIN * 2, 198)
 	_box(b, C_GOLD if party else C_TEXT)
