@@ -106,6 +106,13 @@ var air_steps := 0
 var spike_ok := true
 var gliding := false
 var combo := 0
+var rush := 0                   # 流星還有幾拍
+var rush_from := 0              # 這一段是從幾連擊開始算的
+var rush_at := 20               # 連到幾隻變流星
+var boost := 0                  # 驚險逃掉之後的衝刺還有幾拍
+var moved := 0.0                # 這一拍往下走了多少
+var fast := 0.0                 # 同上，但是只看最近幾拍
+var flow := 0.0                 # 最近平均掉多快，怪和機關用它抓提前多久動
 var graze := 0
 var grazed := false
 var last_ground := -99
@@ -123,6 +130,8 @@ var shots: Array = []
 var coins: Array = []
 var bolts: Array = []
 var next_row := 0
+var lane := 6.0                 # 一路排下去的「下一隻」現在在第幾格，見 _add_lane
+var lane_t := 0
 var seen: Array = []
 var alcoves: Array = []
 
@@ -170,6 +179,7 @@ func _init(run_seed: int, o := {}) -> void:
 			gun = _any_gun("")
 	hp = max_hp
 	ammo = max_ammo
+	rush_at = Data.COMBO[2]
 	next_row = int(START_Y / CELL)
 	feet = next_row * CELL
 	cam = feet - float(FEEL.hero_line)
@@ -204,12 +214,52 @@ func progress() -> float:
 	return clampf((feet - stage_y) / (stage_floors * Data.FLOOR_PX), 0.0, 1.0)
 
 
+## 現在的檔位：0 平常、1、2 連擊越高越快、3 流星
 func tier() -> int:
+	if rush > 0:
+		return 3
+	return 2 if combo >= Data.COMBO[1] else (1 if combo >= Data.COMBO[0] else 0)
+
+
+## 落地結帳看的是連到幾隻，不是流星還在不在
+func pay_tier() -> int:
 	var i := 0
 	for c in Data.COMBO:
 		if combo >= c:
 			i += 1
 	return i
+
+
+## 離下一檔：[從幾隻, 到幾隻]
+func next_tier() -> Array:
+	if combo < Data.COMBO[0]:
+		return [0, Data.COMBO[0]]
+	if combo < Data.COMBO[1]:
+		return [Data.COMBO[0], Data.COMBO[1]]
+	return [rush_from if rush_from > 0 else Data.COMBO[1], rush_at]
+
+
+## 流星：什麼都撞得破。首領戰裡只有火力全開，沒有撞破
+func smash() -> bool:
+	return rush > 0 and boss == null
+
+
+## 現在最快能掉多快
+func top() -> float:
+	if boss != null:
+		return 15.0
+	var v: float = Data.TOP[tier()] + (Data.BOOST_ADD if boost > 0 else 0.0)
+	return v * (0.84 if opts.outfit == "bunny" else 1.0)
+
+
+func gravity() -> float:
+	var g := float(FEEL.gravity if vy >= 0.0 else FEEL.rise)
+	return g * (0.84 if opts.outfit == "bunny" else 1.0)
+
+
+## 怪在公主下面多遠的時候要開始動：掉越快要越早
+func lead(ticks: float) -> float:
+	return maxf(420.0, flow * ticks)
 
 
 func has(r: int) -> bool:
@@ -237,7 +287,7 @@ func gap() -> float:
 
 
 func hot() -> bool:
-	return has(R.DANGER) and boss == null and beast.active() and gap() < 300.0
+	return has(R.DANGER) and boss == null and beast.active() and gap() < 210.0
 
 
 func can_spike() -> bool:
@@ -278,7 +328,7 @@ func _plan_stage() -> void:
 
 
 func _grow() -> void:
-	while boss == null and not boss_wait and rest.is_empty() and next_row * CELL < feet + 2300.0:
+	while boss == null and not boss_wait and rest.is_empty() and next_row * CELL < feet + 2700.0:
 		var fl := (next_row * CELL - stage_y) / Data.FLOOR_PX
 		if fl >= stage_floors:
 			_add_rest(false)
@@ -286,7 +336,8 @@ func _grow() -> void:
 		if not plan.is_empty() and fl >= plan[0][0]:
 			_add_alcove(plan.pop_front()[1])
 			continue
-		_add(Levels.pick(rng, area(), info().tier, seen), rng.randf() < 0.5)
+		var from := _add(Levels.pick(rng, area(), info().tier, seen), rng.randf() < 0.5)
+		_add_lane(from)
 
 
 func _add(map: Array, mirror: bool) -> int:
@@ -310,6 +361,38 @@ func _add(map: Array, mirror: bool) -> int:
 		rows[next_row] = row
 		next_row += 1
 	return first_row
+
+
+## 掉得快，下一個目標就要馬上接上。沿著一條左右慢慢飄的線，每兩排補一隻能踩的，有時候一次兩三隻，中間夾寶石帶路。
+## 線上已經有東西、底下就是石頭、旁邊有刺的都跳過，所以不會補出躲不掉的東西
+func _add_lane(from: int) -> void:
+	var pool: Array = [[F.JELLY, F.JELLY, F.BAT], [F.JELLY, F.BAT, F.JELLY, F.SHELL], [F.BAT, F.JELLY, F.JELLY, F.SHELL]][area()]
+	for row in range(from, next_row):
+		lane_t += 1
+		if lane_t % 2 == 1:
+			if lane_t % 4 == 1 and tile(row, int(lane)) == T.NONE:
+				_put_coin(Vector2((int(lane) + 0.5) * CELL, (row + 0.5) * CELL))
+			continue
+		lane = clampf(lane + rng.randf_range(-1.3, 1.3), 1.0, COLS - 2.0)
+		var kind: int = pool[rng.randi_range(0, pool.size() - 1)] if stage > 0 else F.JELLY
+		var side := 2 if lane < COLS / 2.0 else -2
+		var many: int = [1, 1, 1, 2, 2, 3][rng.randi_range(0, 5)]
+		if stage >= 2 and rng.randf() < 0.05 + stage * 0.018:    # 越後面，線上越常卡一隻不能踩的
+			_lane_foe([F.BALL, F.BALL, F.GHOST][area()], row, int(lane) - side)
+		for n in many:
+			_lane_foe(kind if n == 0 else F.JELLY, row + n % 2, int(lane) + side * n)
+
+
+func _lane_foe(kind: int, row: int, c: int) -> void:
+	if c < 0 or c >= COLS or tile(row, c) != T.NONE or tile(row + 1, c) != T.NONE:
+		return
+	var p := Vector2((c + 0.5) * CELL, (row + 0.5) * CELL)
+	if foes.any(func(f): return absf(f.y - p.y) < (80.0 if f.kind in Data.RED else 44.0) and absf(f.x - p.x) < (100.0 if f.kind in Data.RED else 66.0)):
+		return
+	for a in alcoves:           # 側洞那一格不要放
+		if p.x > a.x0 - 40.0 and p.x < a.x1 + 40.0 and p.y > a.y0 - 30.0 and p.y < a.y1:
+			return
+	_spawn(kind, p)
 
 
 ## 多擺的怪找個空位，不要疊在別隻身上
@@ -425,12 +508,22 @@ func step(dir: int, fire: bool) -> void:
 	held = fire
 	cool = maxi(0, cool - 1)
 	safe = maxi(0, safe - 1)
+	if not frozen:
+		boost = maxi(0, boost - 1)
+		if rush > 0:
+			rush -= 1
+			if rush == 0:
+				_rush_over()
+	flow = lerpf(flow, 0.0 if grounded else maxf(vy, 0.0), 0.03)
 	if safe == 0:
 		burning = false
 	_bubble()
 	_walk(dir)
 	_trigger(fire, pressed)
+	var was_y := feet
 	_fall()
+	moved = feet - was_y
+	fast = lerpf(fast, maxf(moved, 0.0), 0.16)
 	if phase != Phase.PLAY:
 		return
 	if not frozen:
@@ -464,6 +557,8 @@ func _bubble() -> void:
 				for it in a["items"]:
 					if not it.sold and absf(x - it.x) < 40.0 and (near_item.is_empty() or absf(x - it.x) < absf(x - near_item.x)):
 						near_item = it
+	if frozen and not grounded and rush == 0:   # 進了泡泡就飄下來，不會衝過頭
+		vy = minf(vy, 7.0)
 	if frozen != was:
 		events.append({"id": "bubble", "on": frozen, "x": x, "y": feet})
 
@@ -486,7 +581,7 @@ func _walk(dir: int) -> void:
 		vx = move_toward(vx, dir * top, acc)
 	else:
 		vx = move_toward(vx, 0.0, stop)
-	x += vx
+	x += vx + _pull_to_foe(dir)
 	if grounded:
 		var k := _support(feet, x)
 		if k == T.BELT_L or k == T.BELT_R:
@@ -494,6 +589,23 @@ func _walk(dir: int) -> void:
 	if x < HALF or x > WIDTH - HALF:
 		x = clampf(x, HALF, WIDTH - HALF)
 		vx = 0.0
+
+
+## 掉得快不好對準：快踩到的時候往那隻身上偏一點點。玩家往反方向推就不幫
+func _pull_to_foe(dir: int) -> float:
+	if grounded or vy < 4.0 or frozen or boss != null:
+		return 0.0
+	var best := 120.0
+	var go := 0.0
+	for f: Foe in foes:
+		var dy := f.y - feet
+		if dy < 10.0 or dy > vy * 13.0 or f.kind in Data.RED or f.kind in [F.BOMB, F.BALLOON]:
+			continue
+		var dx := f.x - x
+		if absf(dx) < best and absf(dx) > 6.0 and dx * dir >= 0.0:
+			best = absf(dx)
+			go = signf(dx) * 3.2
+	return go
 
 
 ## 一顆按鈕：站著是跳，在空中是開槍，站在側洞的東西前面是拿
@@ -554,7 +666,7 @@ func _fire(cost: int) -> void:
 	var tr := tier()
 	ammo -= cost
 	stat.shots += 1
-	cool = int(g.every)
+	cool = maxi(3, roundi(g.every * Data.FIRE[tr]))
 	var d := power()
 	var muzzle := feet + 12.0
 	var last := has(R.FOCUS) and ammo < cost
@@ -572,11 +684,11 @@ func _fire(cost: int) -> void:
 			_shoot("gun", x, muzzle, PI / 2.0 - lean, d, 24)
 		"bomb":
 			var b := _shoot("bomb", x, muzzle, PI / 2.0 - vx * 0.03, 3 * d, 70)
-			b.vy = 11.0
+			b.vy = 11.0 + maxf(vy, 0.0)
 			b.burst = true
 		"boom":
 			var b := _shoot("boom", x, muzzle, PI / 2.0, d, 90)
-			b.vy = 17.0
+			b.vy = 17.0 + maxf(vy, 0.0)
 			b.pierce = true
 		"flame":
 			for i in 2:
@@ -601,12 +713,17 @@ func _fire(cost: int) -> void:
 		var c := _shoot("casing", x, feet - 24.0, -PI / 2.0 + rng.randf_range(-0.7, 0.7), 1, 34)
 		c.vx *= 0.55
 		c.vy *= 0.62
-	_recoil(float(g.recoil))
+	_recoil(float(g.keep), float(g.recoil))
 	events.append({"id": "shot", "x": x, "y": feet, "tier": tr, "left": ammo, "gun": gun, "last": last})
 
 
-## 開槍的反作用力：正的是「最多還掉這麼快」，負的是往上頂。往上飛的時候只會更慢，不會越推越高
-func _recoil(v: float) -> void:
+## 開槍的反作用力：留下幾成速度，但不會煞到比 v 更慢。v 是負的就往上頂；往上飛的時候只會更慢，不會越推越高。
+## 首領戰的井不會往下捲，要停得住才打得到嘴巴，所以整個煞掉。流星不煞車
+func _recoil(keep: float, v: float) -> void:
+	if smash():
+		return
+	if boss == null and keep > 0.0:
+		v = maxf(v, vy * keep)
 	if v >= 0.0:
 		if vy > 0.0:
 			vy = minf(vy, v)
@@ -616,7 +733,7 @@ func _recoil(v: float) -> void:
 
 func _volley_shot() -> void:
 	_shoot("gun", x, feet + 12.0, PI / 2.0, power())
-	_recoil(0.4)
+	_recoil(0.55, 0.4)
 	events.append({"id": "shot", "x": x, "y": feet, "tier": tier(), "left": ammo, "gun": "burst", "last": false})
 
 
@@ -627,6 +744,8 @@ func _shoot(kind: String, sx: float, sy: float, angle: float, dmg: int, life := 
 	s.y = sy
 	s.vx = cos(angle) * 22.0
 	s.vy = sin(angle) * 22.0
+	if sin(angle) > 0.3 and boss == null:       # 往下射的子彈帶著她掉的速度，不然會被她追上
+		s.vy += maxf(vy, 0.0) * 0.9
 	s.life = life
 	s.dmg = dmg
 	s.big = tier()
@@ -663,23 +782,23 @@ func _fall() -> void:
 	if grounded:
 		if _support(feet, x) == T.NONE:
 			grounded = false
+			vy = float(FEEL.step_off)
 			_leave_ground()
 		else:
 			return
-	var grav := float(FEEL.gravity)
-	var top := float(FEEL.fall_max)
-	if opts.outfit == "bunny":
-		grav *= 0.8
-		top *= 0.8
+	var grav := gravity()
+	var most := top()
 	if gliding:
-		top = 3.4
+		most = 4.2
 		grav *= 0.7
-	if beast.pull > 0.0 and boss == null:
-		grav *= 1.0 - 0.45 * beast.pull
-		top *= 1.0 - 0.35 * beast.pull
+	if beast.pull > 0.0 and boss == null and rush == 0:
+		grav *= 1.0 - 0.35 * beast.pull
+		most *= 1.0 - 0.26 * beast.pull
 	if boss != null and boss.suck > 0.0:
-		grav += 0.34 * boss.suck
-	vy = minf(vy + grav, top) if vy <= top else maxf(top, vy - 0.8)
+		grav += 0.5 * boss.suck
+	if boost > 0 or smash():
+		grav *= 1.8
+	vy = minf(vy + grav, most) if vy <= most else maxf(most, vy - 0.8)
 	var was := feet
 	feet += vy
 	if boss != null and feet < cam + 90.0:
@@ -693,6 +812,8 @@ func _fall() -> void:
 		return
 	var kind := _support(y, x)
 	if kind == T.NONE:
+		return
+	if _pound(row):
 		return
 	if kind == T.SPIKE:
 		feet = y
@@ -717,6 +838,70 @@ func _fall() -> void:
 	_land(kind, row)
 
 
+## 掉得夠快就直接撞破腳下的磚，不停下來。流星連石頭和尖刺都撞得破，只有樓梯間和側洞的地板擋得住
+func _pound(row: int) -> bool:
+	if not smash() and vy < float(FEEL.pound):
+		return false
+	var soft: Array = [T.BRICK, T.GEM_BRICK, T.FRAG] if not smash() else [T.BRICK, T.GEM_BRICK, T.FRAG, T.SPIKE, T.STONE, T.BELT_L, T.BELT_R, T.SPRING]
+	var cols := {}
+	for dx in [-HALF, 0.0, HALF]:
+		var c := int(floorf((x + dx) / CELL))
+		var k := tile(row, c)
+		if k == T.NONE:
+			continue
+		if not k in soft:
+			return false
+		cols[c] = true
+	if smash():                 # 流星撞出來的洞大一圈
+		for c in cols.keys():
+			for d in [-1, 1]:
+				if tile(row, c + d) in soft:
+					cols[c + d] = true
+	for c in cols:
+		var k := tile(row, c)
+		if k in [T.BRICK, T.GEM_BRICK, T.SPIKE, T.FRAG]:
+			_break(row, c, false)
+		else:
+			rows[row][c] = T.NONE
+			events.append({"id": "break", "kind": k, "x": (c + 0.5) * CELL, "y": (row + 0.5) * CELL})
+	if not smash():
+		vy *= float(FEEL.pound_keep)
+	events.append({"id": "pound", "x": x, "y": row * CELL})
+	return true
+
+
+## 連到頂：變流星
+func _rush_on() -> void:
+	rush = Data.RUSH
+	rush_from = 0
+	safe = maxi(safe, 2)
+	vy = maxf(vy, 12.0)
+	_refill()
+	stat.rush = stat.get("rush", 0) + 1
+	events.append({"id": "rush", "x": x, "y": feet})
+
+
+func _rush_over() -> void:
+	rush = 0
+	safe = maxi(safe, 24)
+	rush_from = combo
+	rush_at = combo + Data.RUSH_AGAIN
+	beast.cool = mini(beast.cool, 24)       # 爽完馬上換牠
+	beast.relief = 0
+	_refill()
+	events.append({"id": "rush_over", "x": x, "y": feet})
+
+
+## 連擊加 n 隻，回傳有沒有升一檔
+func _add_combo(n: int) -> bool:
+	var was := tier()
+	combo += n
+	best_combo = maxi(best_combo, combo)
+	if rush == 0 and combo >= rush_at:
+		_rush_on()
+	return tier() > was
+
+
 ## 腳底這一排踩到什麼。只要有一邊踩到安全的，就算站在安全的上面
 func _support(y: float, at: float) -> int:
 	var row := roundi(y / CELL)
@@ -728,6 +913,18 @@ func _support(y: float, at: float) -> int:
 	return best
 
 
+## 牠貼到臉上又逃掉：子彈補滿、連擊加二、往下衝一段
+func near_miss() -> void:
+	stat.close = stat.get("close", 0) + 1
+	boost = Data.BOOST
+	if not grounded:
+		vy = maxf(vy, 9.0)
+	_refill()
+	var up := _add_combo(2)
+	events.append({"id": "close", "x": x, "y": feet, "combo": combo, "tier": tier(), "up": up})
+	_spill(x, feet - 30.0, 3)
+
+
 func _refill() -> void:
 	ammo = max_ammo
 	air_steps = 1
@@ -735,6 +932,10 @@ func _refill() -> void:
 
 func _land(kind: int, row: int) -> void:
 	var hard := vy
+	if rush > 0:                # 流星落地：炸開一圈
+		_blast(x, feet - 10.0, 4, 190.0)
+		events.append({"id": "crash", "x": x, "y": feet})
+		_rush_over()
 	grounded = true
 	vy = 0.0
 	jump_hold = false
@@ -769,8 +970,11 @@ func _leave_ground() -> void:
 ## 落地結帳
 func _pay() -> void:
 	var n := combo
-	var tr := tier()
+	var tr := pay_tier()
 	combo = 0
+	rush = 0
+	rush_from = 0
+	rush_at = Data.COMBO[2]
 	graze = 0
 	grazed = false
 	if n < 3:
@@ -854,7 +1058,7 @@ func _grow_hp() -> void:
 
 func _foes() -> void:
 	for f: Foe in foes.duplicate():
-		if f.gone or f.y - cam > 1450.0:
+		if f.gone or f.y - cam > 1600.0:
 			continue
 		f.t += 1
 		match f.kind:
@@ -863,7 +1067,7 @@ func _foes() -> void:
 				if boss != null:
 					f.x = clampf(f.x + f.dir * 1.6, 30.0, WIDTH - 30.0)
 			F.BAT:
-				f.x += f.dir * 2.6
+				f.x += f.dir * 3.2
 				if f.x < 26.0 or f.x > WIDTH - 26.0 or absf(f.x - f.ox) > 150.0:
 					f.dir = -1 if f.x > f.ox else 1
 				f.y = f.oy + sin(f.t * 0.11) * 14.0
@@ -887,10 +1091,10 @@ func _foes() -> void:
 			F.BALL:
 				f.y = f.oy + sin(f.t * 0.05) * 5.0
 			F.GHOST:
-				if f.y - cam < 1050.0:
+				if f.y - feet < 640.0:
 					f.mode = 1
 				if f.mode == 1 and tick - f.hit_t > 10:
-					var v := Vector2(x - f.x, feet - 24.0 - f.y).limit_length(2.4)
+					var v := Vector2(x - f.x, feet - 24.0 - f.y).limit_length(2.8)
 					f.x += v.x
 					f.y += v.y
 			F.GEAR:
@@ -903,30 +1107,30 @@ func _foes() -> void:
 					f.x = f.ox + sin(f.t * 0.035) * 60.0
 					f.y = f.oy + cos(f.t * 0.035) * 26.0
 			F.CANNON:
-				var see: bool = f.y - cam > 60.0 and f.y - cam < 1080.0
+				var see: bool = f.y - cam > 60.0 and f.y - feet < lead(52.0)
 				if see:
 					f.mode += 1
-				if f.mode >= 130:
-					f.mode = 30
-					_bolt("orb", f.x + f.dir * 30.0, f.y - 3.0, f.dir * 4.6, 0.0, 0.0)
+				if f.mode >= Data.CANNON_TELL:
+					f.mode = -20
+					_bolt("orb", f.x + f.dir * 30.0, f.y - 3.0, f.dir * 6.4, 0.0, 0.0)
 					events.append({"id": "cannon", "x": f.x + f.dir * 34.0, "y": f.y - 3.0})
 			F.CUCKOO:
-				if f.mode == 0 and f.y - cam < 900.0:
+				if f.mode == 0 and f.y - feet < lead(48.0):
 					f.mode = 1
 					f.t = 0
 					events.append({"id": "cuckoo", "x": f.x, "y": f.y})
-				elif f.mode == 1 and f.t > 42:
+				elif f.mode == 1 and f.t > 32:
 					f.mode = 2
 				elif f.mode == 2:
-					f.x += f.dir * 6.6
+					f.x += f.dir * 8.0
 					f.y = f.oy + sin(f.t * 0.12) * 10.0
 					if f.x < -30.0 or f.x > WIDTH + 30.0:
 						f.gone = true
 			F.EMBER:
-				if f.mode == 0 and f.y - cam < 940.0:
+				if f.mode == 0 and f.y - feet < lead(50.0):
 					f.mode = 1
 					f.t = 0
-				elif f.mode == 1 and f.t > 34:
+				elif f.mode == 1 and f.t > 28:
 					f.mode = 2
 					f.vy = -9.6
 					events.append({"id": "ember", "x": f.x, "y": f.y})
@@ -974,6 +1178,15 @@ func _touch(f: Foe) -> void:
 	var red: bool = f.kind in Data.RED
 	var up := maxf(float(d.hy), Data.FOE_H)          # 頭頂
 	var reach: float = d.stomp if not red else 40.0
+	if smash():                 # 流星：碰到就撞爛，不彈也不受傷
+		if dx < HALF + 46.0 and feet + 10.0 >= f.y - up and feet - BODY - vy <= f.y + up:
+			if f.kind == F.BALLOON:
+				f.gone = true
+				foes.erase(f)
+				events.append({"id": "balloon", "x": f.x, "y": f.y})
+			else:
+				_kill(f, "smash")
+		return
 	if (not red or can_spike()) and vy > -1.0 and not grounded and dx < HALF + reach - 15.0 \
 			and feet + 10.0 >= f.y - up and feet - vy <= f.y + 10.0:
 		_stomp(f, red)
@@ -988,18 +1201,23 @@ func _touch(f: Foe) -> void:
 		_hurt(Cause.FOE, f)
 
 
+## 踩到以後的速度。平常只頓一下，連擊越高越像一路踩下去；首領戰才會彈高
+func bounce() -> float:
+	if boss != null:
+		return -9.6 * (1.15 if opts.outfit == "frog" or has(R.HIGHB) else 1.0)
+	var v: float = Data.STOMP[tier()]
+	if has(R.HIGHB) and gap() > 260.0:
+		v = minf(v, -8.4)
+	elif opts.outfit == "frog":
+		v = minf(v, -6.6)
+	return v
+
+
 func _stomp(f: Foe, red: bool) -> void:
 	stat.stomps += 1
 	var up := maxf(float(Data.FOES[f.kind].hy), Data.FOE_H)
 	feet = minf(feet, f.y - up)
-	var b := float(FEEL.stomp)
-	if opts.outfit == "frog":
-		b *= 1.2
-	if has(R.HIGHB) and (boss != null or gap() > 300.0):
-		b *= 1.28
-	if f.kind == F.CUCKOO:
-		b *= 1.3
-	vy = -b
+	vy = bounce()
 	jump_hold = held            # 按著踩到怪：先彈起來，到頂點再接著射
 	volley = 0
 	_refill()
@@ -1088,15 +1306,13 @@ func _kill(f: Foe, how: String) -> void:
 	f.gone = true
 	foes.erase(f)
 	kills += 1
-	var was := tier()
-	combo += 1
-	best_combo = maxi(best_combo, combo)
+	var up := _add_combo(1)
 	if how != "stomp":
 		stat.shot_kills += 1
-	events.append({"id": "kill", "kind": f.kind, "x": f.x, "y": f.y, "how": how, "combo": combo, "tier": tier(), "up": tier() > was})
+	events.append({"id": "kill", "kind": f.kind, "x": f.x, "y": f.y, "how": how, "combo": combo, "tier": tier(), "up": up})
 	_spill(f.x, f.y, (int(Data.FOES[f.kind].gems) + (1 if has(R.MAGNET) else 0)) * (2 if hot() else 1))
 	if boss == null:
-		beast.push(self, (54.0 + tier() * 8.0) * (2.0 if has(R.ECHO) else 1.0))
+		beast.push(self, 30.0 * (2.0 if has(R.ECHO) else 1.0))
 
 
 func _spill(cx: float, cy: float, n: int) -> void:
@@ -1110,8 +1326,9 @@ func _spill(cx: float, cy: float, n: int) -> void:
 
 
 func _hurt(cause: int, f: Foe = null) -> void:
-	if safe > 0:
+	if safe > 0 or smash():
 		return
+	boost = 0
 	hp -= 1
 	safe = int(FEEL.safe) * (2 if has(R.CANDLE) else 1)
 	burning = has(R.CANDLE)
@@ -1164,7 +1381,7 @@ func _shots() -> void:
 			"flame":
 				s.vx *= 0.93
 				s.vy *= 0.93
-		var steps := 2 if absf(s.vx) + absf(s.vy) > 12.0 else 1
+		var steps := maxi(1, ceili((absf(s.vx) + absf(s.vy)) / 20.0))
 		for i in steps:
 			s.x += s.vx / steps
 			s.y += s.vy / steps
@@ -1298,7 +1515,7 @@ func _bolts() -> void:
 	var keep: Array = []
 	for b: Bolt in bolts:
 		b.t += 1
-		b.vy = minf(b.vy + b.g, 18.0)
+		b.vy = minf(b.vy + b.g, 18.0 if boss != null else 27.0)
 		b.x += b.vx
 		b.y += b.vy
 		if b.x < -20.0 or b.x > WIDTH + 20.0 or b.y > cam + 1500.0 or b.y < cam - 500.0 or b.t > 600:
@@ -1333,7 +1550,7 @@ func _bolts() -> void:
 func _coins() -> void:
 	var keep: Array = []
 	var n := 0
-	var far := 190.0 if has(R.MAGNET) else 84.0
+	var far := 210.0 if has(R.MAGNET) else 110.0
 	for c: Coin in coins:
 		var to := Vector2(x - c.x, feet - 24.0 - c.y)
 		var d := to.length()
@@ -1346,16 +1563,16 @@ func _coins() -> void:
 			if d < far:
 				c.still = false
 				c.t = 20
-		elif c.t < 14:
+		elif c.t < 9:
 			c.x = clampf(c.x + c.vx, 8.0, WIDTH - 8.0)
 			c.y += c.vy
 			c.vx *= 0.9
 			c.vy *= 0.9
 		else:
-			var v := to.normalized() * minf(12.0 + (c.t - 14) * 1.6, 44.0)
+			var v := to.normalized() * minf(18.0 + (c.t - 14) * 2.6, 60.0)
 			c.x += v.x if absf(v.x) < absf(to.x) else to.x
 			c.y += v.y if absf(v.y) < absf(to.y) else to.y
-		if not c.still and c.t >= 14 and d < 46.0:
+		if not c.still and c.t >= 9 and d < 46.0:
 			n += 1
 			events.append({"id": "coin", "x": c.x, "y": c.y})
 			continue
@@ -1420,7 +1637,7 @@ func _camera() -> void:
 	if boss != null:
 		cam = lerpf(cam, boss.y - boss.VIEW, 0.12)
 		return
-	var to := feet - float(FEEL.hero_line) + maxf(vy, 0.0) * 5.0
+	var to := feet - float(FEEL.hero_line) + maxf(vy, 0.0) * float(FEEL.look)
 	if not rest.is_empty() and rest.closed and feet <= rest.floor + 4.0 and not rest.boss:
 		to = minf(to, rest.gate - 190.0)     # 樓梯間：看得到鐵門和門外的臉
 	if to > cam:
@@ -1432,6 +1649,9 @@ func _rest() -> void:
 		return
 	if not rest.closed and feet > rest.gate + 90.0:
 		rest.closed = true
+		boost = 0
+		if rush > 0:
+			_rush_over()
 		foes = foes.filter(func(f): return f.y > rest.gate)
 		bolts.clear()
 		beast.block(self, rest.gate)
@@ -1453,7 +1673,7 @@ func _rest() -> void:
 		hatch_t += 1
 		if hatch_t == 1:
 			events.append({"id": "hatch", "x": x, "y": feet})
-		if hatch_t < 16:
+		if hatch_t < 7:
 			return
 		hatch_t = 0
 		var from: Array = Levels.HATCH_A if side == 0 else Levels.HATCH_B
@@ -1538,7 +1758,7 @@ func _pace() -> void:
 		return
 	var busy := false
 	for e in events:
-		if e.id in ["kill", "shot", "land", "hit", "break", "hurt", "coin", "spring", "clang"]:
+		if e.id in ["kill", "shot", "land", "hit", "break", "hurt", "coin", "spring", "clang", "close"]:
 			busy = true
 	gap_t = 0 if busy else gap_t + 1
 	gap_max = maxi(gap_max, gap_t)

@@ -352,10 +352,8 @@ func _touch(r) -> void:
 
 ## 踩到首領也算連擊
 func _streak(r) -> void:
-	var was: int = r.tier()
-	r.combo += 1
-	r.best_combo = maxi(r.best_combo, r.combo)
-	r.events.append({"id": "streak", "x": r.x, "y": r.feet, "combo": r.combo, "tier": r.tier(), "up": r.tier() > was})
+	var up: bool = r._add_combo(1)
+	r.events.append({"id": "streak", "x": r.x, "y": r.feet, "combo": r.combo, "tier": r.tier(), "up": up})
 
 
 ## 子彈打到臉。嘴張開打中間、暈的時候打哪裡都算；閉著嘴彈開
