@@ -337,7 +337,7 @@ func _hud() -> void:
 			_text(view.banner[0], W / 2, bar.position.y + 6.0, C_GOLD)
 			_text(view.banner[1], W / 2, bar.position.y + 51.0)
 			return
-		if view.banner_low:     # 牠的牙也是白的：墊一塊黑底才讀得到
+		if view.banner_low or view.banner[1] == "":     # 牠的牙和鐵柵也是白的：墊一塊黑底才讀得到
 			var half := _snap(text_w(view.banner[0], big) / 2.0 + 27.0)
 			var pad := Rect2(_snap(W / 2.0) - half, _snap(by) - 3.0, half * 2.0, 93.0)
 			draw_rect(pad.grow(PX), C_TEXT)

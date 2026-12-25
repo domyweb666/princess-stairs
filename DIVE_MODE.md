@@ -7,7 +7,8 @@
 - 自動玩給你看：`godot res://scenes/dive.tscn -- --auto=高手 --style=air --touch=1`，加 `--stage=0到8`、`--boss=1` 可以直接跳到那一關或首領，加 `--shots=資料夾` 會存畫面
 - 模擬玩家：`godot --headless --script res://scripts/dive/dive_check.gd -- sim 新手 air 20`（手感 初玩／新手／一般／高手，打法 safe／air／never；可加 `gun=laser relic=3 outfit=frog hard=1`）
 - 量節奏（掉多快、牠貼多近、多久一次驚險）：`godot --headless --script res://scripts/dive/dive_pace.gd -- 新手 air 8`，新舊比較在 `docs/dive/4_節奏.md`
-- 網頁測試：網址加 `?debug&pilot=pro` 會回報狀態和模擬玩家的建議，再加 `&start=9` 從第 9 關開始
+- 網頁測試：網址加 `?debug&pilot=pro` 會回報狀態和模擬玩家的建議，再加 `&start=9` 從第 9 關開始，`&hp=1` 血一直補滿
+- 真的瀏覽器自動玩：`tools/web/test/`，用法在裡面的 README
 - 量手感和預告：`… dive_check.gd -- feel`；只打首領：`… dive_check.gd -- boss 0 一般 20`
 
 | 檔案 | 做什麼 |
