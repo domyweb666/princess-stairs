@@ -96,7 +96,7 @@ func step(r) -> void:
 				r.start_boss()
 			return
 		Mode.AWAY:
-			if r.feet > low_feet + 480.0 or t > 260:
+			if r.feet > low_feet + 480.0 or t > 260 and low_feet < 1e11:
 				mode = Mode.CHASE
 				t = 0
 				y = r.cam - 260.0

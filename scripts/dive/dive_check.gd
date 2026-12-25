@@ -50,6 +50,9 @@ static func run_one(skill: String, how: String, s: int, kv: Dictionary) -> Rules
 			continue
 		var a := bot.act()
 		r.step(a[0], a[1])
+		if r.boss == null and r.feet > r.stage_y + (r.stage_floors + 30) * Data.FLOOR_PX and not r.has_meta("stuck"):
+			r.set_meta("stuck", "種子 %d 一直掉 %s 樓 %d beast %s t%d low%d wait %s rest %s" % [s, r.stage_name(), r.floor_n(), r.beast.Mode.keys()[r.beast.mode], r.beast.t, r.beast.low_feet, r.boss_wait, r.rest])
+			break
 		if r.feet > mark + 40.0 or r.boss != null:
 			mark = maxf(r.feet, mark)
 			mark_t = r.tick

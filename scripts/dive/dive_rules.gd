@@ -137,6 +137,7 @@ var hatch_t := 0
 var beast: Beast
 var boss: Boss = null
 var boss_wait := false
+var shove := 0
 
 var relics: Array = []
 var cards: Array = []
@@ -244,7 +245,7 @@ func can_spike() -> bool:
 
 ## 越深越貴，同一種東西買過一次就漲兩成
 func price(kind: String) -> int:
-	var p: float = Data.GOODS[kind].price * (1.0 + area() * 0.6 + int(opts.hard) * 0.12) * pow(1.22, int(sold.get(kind, 0)))
+	var p: float = Data.GOODS[kind].price * (1.0 + area() * 0.6 + int(opts.hard) * 0.12) * pow(1.35, int(sold.get(kind, 0)))
 	return int(p * (0.5 if opts.outfit == "santa" else 1.0))
 
 
@@ -289,7 +290,7 @@ func _grow() -> void:
 
 func _add(map: Array, mirror: bool) -> int:
 	var first_row := next_row
-	var more: float = float(Data.ROUTES[route].foes) + int(opts.hard) * 0.07
+	var more: float = float(Data.ROUTES[route].foes) + int(opts.hard) * 0.07 + maxi(0, stage - 2) * 0.05
 	for line: String in map:
 		if mirror:
 			line = Levels.turn(line)
@@ -303,7 +304,7 @@ func _add(map: Array, mirror: bool) -> int:
 			elif Levels.FOES.has(ch):
 				_spawn(Levels.FOES[ch], at)
 				if more > 0.0 and ch in "pvxe" and rng.randf() < more:
-					var k: int = [F.JELLY, F.BAT, F.JELLY, F.BALL][rng.randi_range(0, 3)]
+					var k: int = [[F.JELLY, F.BAT, F.JELLY, F.BALL], [F.BAT, F.BALL, F.JELLY, F.GHOST], [F.GHOST, F.BALL, F.BAT, F.GHOST]][area()][rng.randi_range(0, 3)]
 					_spawn(k, Vector2(clampf(at.x + rng.randf_range(-190.0, 190.0), 40.0, WIDTH - 40.0), at.y + CELL * 0.9))
 		rows[next_row] = row
 		next_row += 1
@@ -454,6 +455,9 @@ func _bubble() -> void:
 
 
 func _walk(dir: int) -> void:
+	if shove > 0:               # 剛被首領的眼皮彈開，這幾拍不能自己轉向
+		shove -= 1
+		dir = signi(int(vx))
 	var top := float(FEEL.run_max)
 	var acc := float(FEEL.run_acc)
 	var stop := float(FEEL.run_stop)
@@ -1489,7 +1493,7 @@ func end_boss() -> void:
 		phase = Phase.WIN
 		events.append({"id": "win"})
 		return
-	next_row = int((low + 700.0) / CELL)
+	next_row = int(maxf(low + 700.0, feet + 240.0) / CELL)
 	_add_rest(true)
 	beast.mode = Beast.Mode.AWAY
 	beast.low_feet = 1e12       # 等公主離開樓梯間才爬回來

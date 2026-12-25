@@ -12,7 +12,7 @@ enum Mode { ENTER, SHUT, TELL, OPEN, DIZZY, DYING }
 const VIEW := 1000.0             # 臉離畫面上緣多遠
 const M0 := 168.0               # 嘴的左右邊界
 const M1 := 504.0
-const HP := [46, 78, 120]
+const HP := [120, 240, 480]
 const NAMES := ["吃塔怪", "吃鐘的吃塔怪", "吞火的吃塔怪"]
 
 var y := 0.0
@@ -89,6 +89,9 @@ func step(r) -> void:
 			if t > 100:
 				y += (t - 100) * 0.35
 			r.safe = maxi(r.safe, 2)
+			if r.feet > y and t < 140:      # 牠還沒掉下去之前，臉上還站得住
+				r.feet = y
+				r.vy = -9.0
 			if t > 170:
 				r.end_boss()
 			return
@@ -244,8 +247,11 @@ func _touch(r) -> void:
 				pillars.clear()
 				_go(Mode.DIZZY)
 				r.events.append({"id": "boss_dizzy"})
-		else:
-			r.events.append({"id": "boss_stomp", "x": r.x, "y": y})
+		else:                   # 踩在閉起來的眼睛上：被眼皮彈到對面去，不能一直躲在同一邊
+			r.vy = -15.5
+			r.vx = 11.0 if side == 0 else -11.0
+			r.shove = 20
+			r.events.append({"id": "boss_fling", "x": r.x, "y": y, "dir": 1 if side == 0 else -1})
 		return
 	_damage(r, 3.0 * r.power() if mode == Mode.DIZZY else 2.0 * r.power(), "stomp")
 	r.events.append({"id": "boss_stomp", "x": r.x, "y": y})
@@ -280,6 +286,7 @@ func _damage(r, dmg: float, _how: String) -> void:
 			r.events.append({"id": "roar", "x": Data.WIDTH / 2.0, "y": y})
 		return
 	hp = 0.0
+	r.stat["boss%d_sec" % (area + 1)] = r.stat.get("boss%d_sec" % (area + 1), 0) + age / 60
 	suck = 0.0
 	tongue = 0.0
 	pillars.clear()
