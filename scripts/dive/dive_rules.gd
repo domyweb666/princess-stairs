@@ -246,7 +246,7 @@ func can_spike() -> bool:
 
 ## 越深越貴，同一種東西買過一次就漲兩成
 func price(kind: String) -> int:
-	var p: float = Data.GOODS[kind].price * (1.0 + area() * 0.95 + int(opts.hard) * 0.12) * pow(1.5, int(sold.get(kind, 0)))
+	var p: float = Data.GOODS[kind].price * (1.0 + area() * (1.5 if kind in ["heal", "apple"] else 0.95) + int(opts.hard) * 0.12) * pow(1.5, int(sold.get(kind, 0)))
 	return int(p * (0.5 if opts.outfit == "santa" else 1.0))
 
 

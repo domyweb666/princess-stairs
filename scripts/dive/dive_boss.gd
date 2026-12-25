@@ -12,7 +12,7 @@ enum Mode { ENTER, SHUT, TELL, OPEN, DIZZY, DYING }
 const VIEW := 1000.0             # 臉離畫面上緣多遠
 const M0 := 168.0               # 嘴的左右邊界
 const M1 := 504.0
-const HP := [100, 230, 580]
+const HP := [115, 310, 900]
 const NAMES := ["吃塔怪", "吃鐘的吃塔怪", "吞火的吃塔怪"]
 
 var y := 0.0
