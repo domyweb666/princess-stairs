@@ -21,7 +21,7 @@ const PX := 3.0
 const TILE := 24.0
 const TICK := 1.0 / 60.0
 const STRIP := 72.0             # 最上面放血和樓層的磚帶
-const NEED := 1130.0            # 至少要看到這麼高的井，不夠就整個畫面一起縮小
+const NEED := 1180.0            # 至少要看到這麼高的井，不夠就整個畫面一起縮小
 const FIRE_X := 0.54            # 手指在這條線右邊＝跳和開槍
 const FIRE_KEYS := [KEY_SPACE, KEY_DOWN, KEY_S, KEY_UP, KEY_W, KEY_Z, KEY_X, KEY_J, KEY_K, KEY_ENTER]
 const BG_SPEED := [0.35, 0.3, 0.28]
@@ -83,6 +83,14 @@ var beat := 0.0
 var step_t := 0.0
 var bubble_t := 0.0
 var quiet := 0.0                # 剛進側洞、剛過關時音樂轉小
+# 速度感
+var wind := 0.0                 # 速度線往上跑了多遠
+var haste := 0.0                # 0 慢 到 1 流星那麼快，畫面和風聲都看它
+var close_at := -99             # 上次驚險是第幾拍
+var shut_t := 0.0               # 牠咬空，嘴合上還有幾秒
+var glow_t := 0.0               # 驚險、變流星那一下，兩邊牆亮幾秒
+var glow_c := Color.WHITE
+const LINES := [Color("333c57"), Color("566c86"), Color("41a6f6"), Color("ffcd75")]     # 速度線的顏色，一檔一種
 
 var dead_t := 0.0
 var dead_y := 0.0
@@ -175,6 +183,10 @@ func new_run(go := true) -> void:
 	scroll = 0.0
 	area_now = rules.area()
 	Art.skin = ["", "1", "2"][area_now]
+	haste = 0.0
+	glow_t = 0.0
+	shut_t = 0.0
+	close_at = -99
 	steer.clear()
 	firing.clear()
 	for a in [bits, pops, rings, puffs, falls, trail, beams, zaps]:
@@ -282,7 +294,7 @@ func _advance(delta: float) -> void:
 				choose(frame % rules.cards.size())
 			if picked >= 0:
 				picked_t += delta
-				if picked_t > 0.26:
+				if picked_t > 0.16:
 					rules.choose(picked)
 					picked = -1
 					card_t = 0.0
@@ -291,7 +303,7 @@ func _advance(delta: float) -> void:
 			dead_t += delta
 			dead_vy = minf(dead_vy + 1900.0 * delta, 950.0)
 			dead_y += dead_vy * delta
-			if dead_t > 0.8:
+			if dead_t > 0.7:
 				_finish()
 		Phase.WIN:
 			win_t += delta
@@ -309,7 +321,7 @@ func _advance(delta: float) -> void:
 				tapped = false
 				_effects()
 	if rules.boss != null:
-		scroll += 260.0 * delta
+		scroll += 1150.0 * delta          # 首領戰也是一路往下掉，牆要飛得跟平常一樣快
 
 
 ## 玩到一半按重來或回標題：撿到的寶石和紀錄照算
@@ -476,7 +488,7 @@ func _key(code: int) -> void:
 
 
 func choose(i: int) -> void:
-	if card_t < 0.4 or picked >= 0 or i < 0 or i >= rules.cards.size():
+	if card_t < 0.3 or picked >= 0 or i < 0 or i >= rules.cards.size():
 		return
 	picked = i
 	picked_t = 0.0
@@ -488,6 +500,11 @@ func choose(i: int) -> void:
 
 func _stop(s: float) -> void:
 	freeze = maxf(freeze, s)
+
+
+## 會打斷下墜的停頓全部集中在 Data.STOP，一項一項都很短
+func _halt(id: String) -> void:
+	_stop(float(Data.STOP[id]))
 
 
 ## 整張臉白一下。連射的時候一秒最多兩下，不要一直閃
@@ -542,6 +559,44 @@ func _effects() -> void:
 				squash = -1.0
 				_burst(p, Art.C_GOLD, 10, 420)
 				sound.play("spring")
+			"pound":
+				squash = 1.0
+				shake(0.4)
+				kick = -9.0
+				_halt("pound")
+				_dust(p, 6)
+				sound.play("pound")
+			"close":            # 牙齒咬空：全畫面亮一下，衝出去
+				_light(0.34, Art.C_TEXT)
+				shut_t = 0.3
+				close_at = rules.tick
+				rings.append({"p": p + Vector2(0, -30), "r": 210.0, "t": 0.0})
+				_burst(p + Vector2(0, -50), Art.C_GEM, 22, 820, 3)
+				if rules.rush < Data.RUSH - 2:
+					pop("驚險！", p + Vector2(0, -190), Art.C_GEM, 72)
+				shake(0.75)
+				_halt("close")
+				sound.play("close")
+				_combo(e, p + Vector2(0, -40))
+			"rush":
+				_light(0.6, Art.C_GOLD)
+				rings.append({"p": p, "r": 330.0, "t": 0.0})
+				rings.append({"p": p, "r": 190.0, "t": -0.06})
+				_burst(p, Art.C_GOLD, 34, 1000, 3)
+				pop("流星！", p + Vector2(0, -200), Art.C_GOLD, 72)
+				shake(1.0)
+				_halt("rush")
+				sound.play("rush")
+			"rush_over":
+				sound.play("rush_over")
+			"crash":
+				_light(0.25, Art.C_MOB)
+				_burst(p, Art.C_GOLD, 26, 900, 3)
+				_dust(p, 14)
+				squash = 1.0
+				shake(1.0)
+				_halt("crash")
+				sound.play("blast")
 			"graze":
 				pop("輕點！", p + Vector2(0, -110), Art.C_GEM)
 				_burst(p, Art.C_GEM, 8, 320)
@@ -549,7 +604,6 @@ func _effects() -> void:
 			"hit":
 				_burst(p, Art.C_TEXT, 6, 340)
 				shake(0.24)
-				_stop(0.016)
 				sound.play("hit")
 			"clang":
 				_burst(p, Art.C_DIM, 6, 420)
@@ -575,7 +629,7 @@ func _effects() -> void:
 				_burst(p, Art.C_GOLD, 20, 760, 3)
 				_burst(p, Art.C_MOB, 10, 520, 3)
 				shake(0.62)
-				_stop(0.06)
+				_halt("blast")
 				sound.play("blast")
 			"zap":
 				zaps.append({"a": p, "b": Vector2(e.tx, e.ty), "t": 0.0})
@@ -610,7 +664,7 @@ func _effects() -> void:
 				if e.tier > 0:
 					rings.append({"p": p, "r": 90.0 + e.tier * 50.0, "t": 0.0})
 					shake(0.25 + e.tier * 0.1)
-					_stop(0.05)
+					_halt("pay")
 				for i in mini(e.gems, 24):
 					_bit(p + Vector2(0, -20), Vector2(randf_range(-420, 420), randf_range(-760, -200)), Art.C_GEM, 2, 0.7)
 				sound.play("pay", e.tier)
@@ -623,7 +677,7 @@ func _effects() -> void:
 				if e.cause == Rules.Cause.BITE:
 					_bite_bits()
 					sound.play("bite")
-				_stop(0.15)
+				_halt("hurt")
 				sound.play("hurt")
 			"dead":
 				dead_y = 0.0
@@ -643,7 +697,7 @@ func _effects() -> void:
 				_burst(p + Vector2(0, -30), Art.C_GOLD, 16, 480)
 			"gate":
 				shake(0.6)
-				_stop(0.08)
+				_halt("gate")
 				for i in 10:
 					_bit(Vector2(randf() * Rules.WIDTH, e.y + 40.0), Vector2(randf_range(-160, 160), randf_range(-80, 240)), Art.C_DIM, 2, 0.6)
 				_say("第 %s 關 過了" % rules.stage_name(), "")
@@ -678,6 +732,9 @@ func _effects() -> void:
 				_bite_bits()
 				sound.play("roar")
 			"tell":
+				if e.move == "lunge" and save.runs < 3 and rules.stage < 2:
+					_say("牠要衝了！", "別煞車，往下掉")
+					banner_low = true
 				sound.play("tell_" + e.move)
 			"lunge":
 				shake(0.7)
@@ -703,10 +760,10 @@ func _effects() -> void:
 				_burst(p, Art.C_GOLD, 30, 800, 3)
 				_flash(0.12)
 				shake(0.9)
-				_stop(0.12)
+				_halt("swallow")
 				sound.play("swallow")
 			"dodge":
-				if e.y - rules.cam > 0.0:
+				if rules.boss == null and rules.tick - close_at > 40 and not rules.beast.grazing:
 					pop("閃過！", p + Vector2(0, -130), Art.C_GEM)
 				sound.play("dodge")
 			"poke":
@@ -733,7 +790,6 @@ func _effects() -> void:
 			"balloon":
 				squash = -1.0
 				_burst(p, Art.C_ITEM, 10, 420)
-				_stop(0.03)
 				sound.play("balloon")
 			"bubble":
 				bubble_t = 0.25
@@ -816,11 +872,18 @@ func _effects() -> void:
 				sound.music("win")
 
 
+## 兩邊的牆亮一下
+func _light(long: float, c: Color) -> void:
+	glow_t = long
+	glow_c = c
+
+
 func _combo(e: Dictionary, p: Vector2) -> void:
 	combo_pop = 1.0
-	if e.up:
-		var words := ["", "子彈變強！", "子彈貫穿！", "全開！"]
-		pop(words[e.tier], p + Vector2(0, -190), Art.C_GOLD)
+	if e.up and e.tier < 3:
+		var words := ["", "加速！", "再加速！", ""]
+		if words[e.tier] != "":     # 寫在她頭上，不管是在哪裡打倒的
+			pop(words[e.tier], Vector2(rules.x, rules.feet - 190.0), Art.C_GOLD)
 		rings.append({"p": p, "r": 120.0 + e.tier * 30.0, "t": 0.0})
 		sound.play("tier", e.tier)
 
@@ -836,11 +899,14 @@ func _killed(e: Dictionary, p: Vector2) -> void:
 		squash = -1.0
 		rings.append({"p": p + Vector2(0, -14), "r": 84.0, "t": 0.0})
 		shake(0.42)
-		_stop(0.062)
+		_halt("stomp")
+		sound.play("stomp", e.combo)
+	elif e.how == "smash":
+		shake(0.5)
 		sound.play("stomp", e.combo)
 	else:
 		shake(0.32)
-		_stop(0.034)
+		_halt("kill")
 		sound.play("kill", e.combo)
 	_combo(e, p)
 
@@ -885,11 +951,11 @@ func _dust(p: Vector2, n: int) -> void:
 		_bit(p, Vector2(randf_range(-280, 280), randf_range(-130, -20)), Art.C_DIM, 1 + i % 2, 0.35)
 
 
-func pop(s: String, p: Vector2, c: Color) -> void:
+func pop(s: String, p: Vector2, c: Color, px := 36) -> void:
 	for q in pops:              # 不要兩排字疊在一起
-		if q.t < 0.35 and absf(q.p.y - p.y) < 40.0 and absf(q.p.x - p.x) < 200.0:
+		if q.t < 0.35 and absf(q.p.y + rules.cam - p.y) < 40.0 and absf(q.p.x - p.x) < 200.0:
 			p.y -= 42.0
-	pops.append({"s": s, "p": p, "c": c, "t": 0.0})
+	pops.append({"s": s, "p": p - Vector2(0, rules.cam), "c": c, "t": 0.0, "px": px})      # 記畫面上的位置，不然掉太快來不及看
 
 
 func _decay(delta: float) -> void:
@@ -903,6 +969,8 @@ func _decay(delta: float) -> void:
 	flash_t = maxf(0.0, flash_t - delta)
 	banner_t = maxf(0.0, banner_t - delta)
 	bubble_t = maxf(0.0, bubble_t - delta)
+	shut_t = maxf(0.0, shut_t - delta)
+	glow_t = maxf(0.0, glow_t - delta)
 	pay_t += delta
 
 
@@ -917,7 +985,7 @@ func _animate(delta: float) -> void:
 	bits = bits.filter(func(b): return b.t < b.life)
 	for q in pops:
 		q.t += delta
-	pops = pops.filter(func(q): return q.t < 0.8)
+	pops = pops.filter(func(q): return q.t < (0.6 if q.px == 72 else 0.8))
 	for q in puffs:
 		q.t += delta
 	puffs = puffs.filter(func(q): return q.t < 0.13)
@@ -938,6 +1006,12 @@ func _animate(delta: float) -> void:
 	trail.push_front(Vector2(rules.x, rules.feet))
 	if trail.size() > 12:
 		trail.pop_back()
+	var v := 13.0 if rules.boss != null else maxf(rules.moved, 0.0)
+	if rules.frozen or rules.resting:
+		v = 0.0
+	haste = lerpf(haste, clampf((v - 5.0) / 15.0, 0.0, 1.0), minf(1.0, delta * 9.0))
+	wind += (300.0 + v * 95.0) * delta
+	sound.pace(rules.tier() if not rules.frozen and not rules.resting else 0, haste)
 	var b := rules.beast
 	if b.active() and not rules.frozen:
 		var g := rules.gap()
@@ -947,12 +1021,12 @@ func _animate(delta: float) -> void:
 			sound.play("danger")
 		step_t -= delta             # 爬牆的腳步聲和碎屑
 		if step_t <= 0.0 and b.stun <= 0:
-			step_t = 0.42 - b.anger * 0.0016
+			step_t = 0.3 - b.anger * 0.0012
 			for i in 2:
 				_bit(Vector2(randf_range(4, 40) if i == 0 else Rules.WIDTH - randf_range(4, 40), b.y - 20.0), Vector2(randf_range(-40, 40), 120.0), Art.C_STONE, 2, 0.7)
 			if b.y > rules.cam - 60.0:
 				sound.play("step")
-	sound.danger(clampf(1.0 - rules.gap() / 420.0, 0.0, 1.0) if b.active() and not rules.frozen else 0.0)
+	sound.danger(clampf(1.25 - rules.gap() / 340.0, 0.0, 1.0) if b.active() and not rules.frozen else 0.0)
 
 
 # ---------- 畫 ----------
@@ -1004,8 +1078,10 @@ func _draw() -> void:
 		_draw_ending()
 		return
 	_draw_walls()
+	if screen == Screen.RUN:
+		_draw_rush_edges()
 	for q in pops:
-		outlined(q.s, at(q.p) - Vector2(0, 90.0 * q.t), q.c)
+		outlined(q.s, Vector2(WALL + q.p.x, top + q.p.y - 90.0 * q.t), q.c, q.px)
 
 
 ## 直接疊在畫面上的字，描一圈底色
@@ -1024,23 +1100,63 @@ func _draw_back() -> void:
 		y += BG_H
 	if rules.beast.mode == rules.beast.Mode.DIVE:
 		Face.dive(self)
-	var fast := clampf((rules.vy - 9.0) / 4.5, 0.0, 1.0)
-	if rules.boss != null:
-		fast = 1.0
+	_draw_far()
 	if area_now == 2:           # 往上飄的火星
 		for i in 14:
 			var up := fposmod(H - t * (60.0 + i % 4 * 26.0) - rules.cam * 0.7 - i * 171.0, H)
 			Art.dot(self, Vector2(WALL + fmod(i * 131.0 + 20.0, W - WALL * 2) + sin(t * 1.4 + i) * 12.0, up), 6.0 if i % 3 else 9.0, Art.C_HURT if i % 2 else Art.C_PURPLE)
-	if fast > 0.0 and rules.phase == Phase.PLAY and not rules.frozen:
-		for i in int(9 * fast):
-			var x := Art.snap(WALL + fmod(i * 173.0 + 40.0, W - WALL * 2))
-			Art.box(self, Rect2(x, Art.snap(H - fposmod(t * 1900.0 + i * 337.0, H + 260.0)), PX, 150), Art.C_OFF)
+	_draw_lines()
 	if save.best > 3 and save.runs > 0 and rules.boss == null:
 		var b := at_px(Vector2(0, Rules.START_Y + save.best * Data.FLOOR_PX)).y
 		if b > top and b < H + 40.0:
 			for i in 28:
 				Art.box(self, Rect2(WALL + i * TILE, b, 12, PX * 2), Art.C_GOLD)
 			outlined("最高紀錄", Vector2(0, b - 12.0), Art.C_GOLD)
+
+
+## 後牆上的窗和旗，捲得比磚牆快、比平台慢：有東西一直從旁邊飛過去，才看得出掉多快
+func _draw_far() -> void:
+	var dark: Color = [Color("333c57"), Color("257179"), Color("5d275d")][area_now]
+	var y0 := rules.cam * 0.72 + scroll * 1.6
+	var gap := 270.0
+	var first := int(floorf(y0 / gap)) - 1
+	for i in range(first, first + int(H / gap) + 3):
+		var x := WALL + 60.0 + fposmod(i * 263.0, W - WALL * 2 - 170.0)
+		var y := i * gap - y0
+		Art.put(self, "window" if i % 3 else "banner", Vector2(x, y), PX, false, dark)
+
+
+## 速度線：越快越多、越長、越亮
+func _draw_lines() -> void:
+	if haste <= 0.12 or rules.phase != Phase.PLAY or rules.frozen or rules.resting:
+		return
+	var tr := rules.tier()
+	var n := int(8 + 20 * haste)
+	var long := Art.snap(60.0 + 210.0 * haste)
+	for i in n:
+		var x := Art.snap(WALL + 6.0 + fmod(i * 173.0 + 40.0, W - WALL * 2 - 12.0))
+		var y := Art.snap(H - fposmod(wind * (0.85 + i % 5 * 0.09) + i * 337.0, H + long * 2.0) + long)
+		Art.box(self, Rect2(x, y, PX if i % 4 else PX * 2, long), LINES[tr] if i % 3 else LINES[maxi(0, tr - 1)])
+
+
+## 最前面、靠牆的兩排：快的時候拉長，驚險和流星那一下整排亮
+func _draw_rush_edges() -> void:
+	if rules.phase != Phase.PLAY or rules.frozen or rules.resting:
+		return
+	if glow_t > 0.0 and int(glow_t * 24.0) % 2 == 0:
+		for sx in [WALL, W - WALL - 12.0]:
+			Art.box(self, Rect2(sx, top, 12.0, H - band - top), glow_c)
+	if haste > 0.55:
+		var tr := rules.tier()
+		for i in 10:
+			var x := WALL + 3.0 + (i / 2) * 9.0 if i % 2 == 0 else W - WALL - 6.0 - (i / 2) * 9.0
+			var long := 120.0 + i % 3 * 60.0
+			var y := Art.snap(H - fposmod(wind * 1.5 + i * 251.0, H + long * 2.0) + long)
+			Art.box(self, Rect2(Art.snap(x), y, PX, long), LINES[maxi(1, tr)])
+	var b := rules.beast            # 牠要衝了：兩邊閃紅
+	if rules.boss == null and b.move == "lunge" and b.mode == b.Mode.TELL and b.t / 5 % 2 == 0:
+		for sx in [WALL, W - WALL - 9.0]:
+			Art.box(self, Rect2(sx, top, 9.0, (H - band - top) * clampf(b.t / 24.0, 0.2, 1.0)), Art.C_HURT)
 
 
 func _draw_tiles() -> void:
@@ -1151,7 +1267,7 @@ func _draw_foes() -> void:
 		var w := "W" if rules.tick - f.hit_t < 4 else ""
 		match f.kind:
 			F.CANNON:
-				var hot := f.mode > 100 and f.mode % 6 < 3
+				var hot := f.mode > 6 and f.mode % 6 < 3
 				Art.stand(self, w + ("cannon_1" if hot else "cannon_0"), p + Vector2(0, 18), f.dir < 0)
 			F.CUCKOO:
 				if f.mode == 0:
@@ -1277,10 +1393,12 @@ func _draw_hero() -> void:
 	var p := at(Vector2(rules.x, rules.feet))
 	var flip := rules.face < 0
 	var tr := rules.tier()
-	if tr > 0:                  # 連擊越高殘影越長
-		for i: int in ([] if rules.frozen or rules.grounded else [11, 8, 5].slice(3 - tr)):
-			if i < trail.size() and trail[i].distance_to(trail[0]) > 42.0:
-				_draw_shade(pose, at(trail[i]), flip, TRAIL[i / 3 - 1])
+	if not rules.frozen and not rules.grounded and haste > 0.35:     # 掉得快就有殘影，連擊越高越長
+		for i: int in [9, 6, 3].slice(2 - mini(tr, 2)):
+			if i < trail.size() and trail[i].distance_to(trail[0]) > 36.0:
+				_draw_shade(pose, at(trail[i]), flip, TRAIL[i / 3 - 1] if tr < 3 else [Art.C_GOLD, Art.C_MOB, Art.C_HURT][i / 3 - 1])
+	if rules.smash():
+		_draw_meteor(p)
 	if rules.has(Data.R.DRONE):
 		Art.mid(self, "tiny_%d" % (int(t * 5.0) % 2), at(Vector2(rules.x - rules.face * 54.0, rules.feet - 54.0 + sin(t * 5.0) * 6.0)), flip)
 	var dry: bool = rules.ammo < Data.GUNS[rules.gun].cost
@@ -1307,18 +1425,40 @@ func _draw_hero() -> void:
 	if rules.combo >= 2 and rules.near_item.is_empty():
 		var y := -96.0 - (15.0 if n > 14 else 0.0) - Art.snap(combo_pop * 9.0)
 		outlined(str(rules.combo), p + Vector2(0, y), Art.C_TEXT if tr == 0 else Art.C_GOLD, 36 if tr < 2 else 72)
-		if tr < 3:              # 離下一段還差幾隻
-			var a: int = 0 if tr == 0 else Data.COMBO[tr - 1]
-			var share: float = float(rules.combo - a) / (Data.COMBO[tr] - a)
+		if tr < 3 or rules.boss == null:       # 離下一檔還差幾隻；流星的時候是還剩多久
+			var goal := rules.next_tier()
+			var share: float = clampf(float(rules.combo - goal[0]) / maxf(1.0, goal[1] - goal[0]), 0.0, 1.0)
+			if tr == 3:
+				share = float(rules.rush) / Data.RUSH
 			var bar := (p + Vector2(-30, y + 6.0)).snapped(Vector2(PX, PX))
 			Art.box(self, Rect2(bar - Vector2(3, 3), Vector2(66, 12)), Art.C_BG)
 			Art.box(self, Rect2(bar, Vector2(60, 6)), Art.C_OFF)
-			Art.box(self, Rect2(bar, Vector2(Art.snap(60.0 * share), 6)), Art.C_GEM)
+			Art.box(self, Rect2(bar, Vector2(Art.snap(60.0 * share), 6)), Art.C_GEM if tr < 3 else Art.C_GOLD)
 	if rules.graze > 0:
 		Art.box(self, Rect2((p + Vector2(-36, 9)).snapped(Vector2(PX, PX)), Vector2(72, 6)), Art.C_OFF)
 		Art.box(self, Rect2((p + Vector2(-36, 9)).snapped(Vector2(PX, PX)), Vector2(Art.snap(72.0 * rules.graze / 28.0), 6)), Art.C_GEM)
 	if not rules.near_item.is_empty():
 		_item_label(rules.near_item, p)
+
+
+## 流星：前面一層尖尖的光、兩邊往上拉的火。快結束的時候一閃一閃
+func _draw_meteor(p: Vector2) -> void:
+	if rules.rush < 45 and rules.rush / 5 % 2 == 0:
+		return
+	var k := int(t * 30.0)
+	for lay in 3:               # 尖端朝下的三層 V：外面白、中間金、裡面橘
+		for i in 10 - lay:
+			var w := i * 9.0
+			var y := p.y + 96.0 - lay * 15.0 - i * i * 1.5 - i * 4.0 + (3.0 if k % 2 else 0.0)
+			var c: Color = [Art.C_TEXT, Art.C_GOLD, Art.C_MOB][lay]
+			for s in [-1.0, 1.0]:
+				Art.box(self, Rect2(Art.snap(p.x + s * w - (0.0 if s > 0 else 9.0)), Art.snap(y), 9.0, 18.0 + i * 3.0), c)
+	for i in 14:                # 火往上拉
+		var s := -1.0 if i % 2 == 0 else 1.0
+		var up := fposmod(k * 27.0 + i * 41.0, 270.0)
+		var x := p.x + s * (75.0 + (i % 3) * 9.0 - up * 0.16)
+		var c: Color = Art.C_GOLD if up < 80.0 else (Art.C_MOB if up < 170.0 else Art.C_HURT)
+		Art.box(self, Rect2(Art.snap(x - 6.0), Art.snap(p.y + 6.0 - up), 12.0 if up < 120.0 else 6.0, 39.0), c)
 
 
 func _item_label(it: Dictionary, p: Vector2) -> void:

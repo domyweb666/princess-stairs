@@ -363,20 +363,20 @@ func _add(map: Array, mirror: bool) -> int:
 	return first_row
 
 
-## 掉得快，下一個目標就要馬上接上。沿著一條左右慢慢飄的線，每兩排補一隻能踩的，有時候一次兩三隻，中間夾寶石帶路。
+## 掉得快，下一個目標就要馬上接上。沿著一條左右慢慢飄的線，每三排補一隻能踩的，有時候一次兩三隻，中間夾寶石帶路。
 ## 線上已經有東西、底下就是石頭、旁邊有刺的都跳過，所以不會補出躲不掉的東西
 func _add_lane(from: int) -> void:
 	var pool: Array = [[F.JELLY, F.JELLY, F.BAT], [F.JELLY, F.BAT, F.JELLY, F.SHELL], [F.BAT, F.JELLY, F.JELLY, F.SHELL]][area()]
 	for row in range(from, next_row):
 		lane_t += 1
-		if lane_t % 2 == 1:
-			if lane_t % 4 == 1 and tile(row, int(lane)) == T.NONE:
+		if lane_t % 3 != 0:
+			if lane_t % 6 == 1 and tile(row, int(lane)) == T.NONE:
 				_put_coin(Vector2((int(lane) + 0.5) * CELL, (row + 0.5) * CELL))
 			continue
 		lane = clampf(lane + rng.randf_range(-1.3, 1.3), 1.0, COLS - 2.0)
 		var kind: int = pool[rng.randi_range(0, pool.size() - 1)] if stage > 0 else F.JELLY
 		var side := 2 if lane < COLS / 2.0 else -2
-		var many: int = [1, 1, 1, 2, 2, 3][rng.randi_range(0, 5)]
+		var many: int = ([0, 1, 1, 1, 1, 2, 3] if stage < 3 else [0, 0, 1, 1, 1, 1, 2])[rng.randi_range(0, 6)]
 		if stage >= 2 and rng.randf() < 0.05 + stage * 0.018:    # 越後面，線上越常卡一隻不能踩的
 			_lane_foe([F.BALL, F.BALL, F.GHOST][area()], row, int(lane) - side)
 		for n in many:
@@ -413,6 +413,8 @@ func _put_coin(at: Vector2) -> void:
 
 
 func _spawn(kind: int, at: Vector2) -> Foe:
+	if opts.first and stage < 2 and kind == F.BALL and at.y > START_Y + 3000.0 and rng.randf() < 0.5:
+		kind = F.JELLY          # 第一局的前兩關，不能踩的少一半
 	var f := Foe.new()
 	f.kind = kind
 	f.x = at.x
@@ -1091,10 +1093,10 @@ func _foes() -> void:
 			F.BALL:
 				f.y = f.oy + sin(f.t * 0.05) * 5.0
 			F.GHOST:
-				if f.y - feet < 640.0:
+				if f.y - feet < 520.0:
 					f.mode = 1
 				if f.mode == 1 and tick - f.hit_t > 10:
-					var v := Vector2(x - f.x, feet - 24.0 - f.y).limit_length(2.8)
+					var v := Vector2(x - f.x, feet - 24.0 - f.y).limit_length(2.3)
 					f.x += v.x
 					f.y += v.y
 			F.GEAR:
@@ -1743,7 +1745,7 @@ func end_boss() -> void:
 
 func _clean() -> void:
 	var high := minf(cam, beast.y) - 160.0
-	foes = foes.filter(func(f): return f.y > high and f.y < cam + 3000.0)
+	foes = foes.filter(func(f): return f.y > high and f.y < cam + 6000.0)
 	alcoves = alcoves.filter(func(a): return a.y1 > cam - 300.0)
 	var top := int(cam / CELL) - 3
 	for r in rows.keys():

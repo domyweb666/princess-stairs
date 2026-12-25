@@ -12,7 +12,7 @@ enum Mode { ENTER, SHUT, TELL, OPEN, DIZZY, DYING }
 const VIEW := 1000.0             # 臉離畫面上緣多遠
 const M0 := 168.0               # 嘴的左右邊界
 const M1 := 504.0
-const HP := [115, 310, 900]
+const HP := [170, 460, 1300]
 const NAMES := ["吃塔怪", "吃鐘的吃塔怪", "吞火的吃塔怪"]
 
 var y := 0.0
@@ -79,8 +79,8 @@ func step(r) -> void:
 	age += 1
 	match mode:
 		Mode.ENTER:
-			y -= 420.0 / 70.0
-			if t >= 70:
+			y -= 420.0 / 52.0
+			if t >= 52:
 				r.events.append({"id": "roar", "x": Data.WIDTH / 2.0, "y": y})
 				_go(Mode.SHUT)
 		Mode.SHUT:
@@ -89,7 +89,7 @@ func step(r) -> void:
 				hot_t = 0
 			if t == 1 and area == 1 and angry():
 				gears = [[40.0, 1]] if r.x > Data.WIDTH / 2.0 else [[Data.WIDTH - 40.0, -1]]   # 從離她遠的那邊滾出來
-			if t > (150 if not angry() else 110) or stomps >= 3 and t > 30:
+			if t > (112 if not angry() else 84) or stomps >= 3 and t > 26:
 				_choose(r)
 		Mode.TELL:
 			if t >= 42:
@@ -103,16 +103,16 @@ func step(r) -> void:
 			if t > 150:
 				_close()
 		Mode.DYING:
-			if t % 9 == 0 and t < 130:
+			if t % 7 == 0 and t < 100:
 				r.events.append({"id": "blast", "x": r.rng.randf_range(60.0, Data.WIDTH - 60.0), "y": y + r.rng.randf_range(0.0, 120.0), "r": 90.0})
 				r._spill(r.rng.randf_range(100.0, Data.WIDTH - 100.0), y - 20.0, 4)
-			if t > 100:
-				y += (t - 100) * 0.35
+			if t > 76:
+				y += (t - 76) * 0.5
 			r.safe = maxi(r.safe, 2)
-			if r.feet > y and t < 140:      # 牠還沒掉下去之前，臉上還站得住
+			if r.feet > y and t < 108:      # 牠還沒掉下去之前，臉上還站得住
 				r.feet = y
 				r.vy = -9.0
-			if t > 170:
+			if t > 128:
 				r.end_boss()
 			return
 	_orbs(r)
@@ -306,7 +306,7 @@ func _helpers(r) -> void:
 
 
 func _touch(r) -> void:
-	if r.feet < y or mode == Mode.ENTER and t < 40:
+	if r.feet < y or mode == Mode.ENTER and t < 30:
 		if r.feet > y and mode == Mode.ENTER:
 			r.feet = y
 			r.vy = -12.0

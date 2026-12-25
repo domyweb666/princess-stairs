@@ -36,7 +36,8 @@ static func chase(v) -> void:
 			else:
 				maw = lerpf(6.0, 26.0, k)
 		b.Mode.LUNGE:
-			maw = 34.0 if b.t < 17 else 2.0
+			maw = 34.0 if v.shut_t <= 0.0 else 2.0
+			jit = 1.0 if b.t % 6 < 3 else 0.0
 		b.Mode.BITE:
 			maw = 0.0 if b.t <= b.BITE_HOLD + 4 else 10.0
 			jit = 1.0 if b.t < b.BITE_HOLD and b.t % 4 < 2 else 0.0
@@ -44,7 +45,11 @@ static func chase(v) -> void:
 			maw = 20.0
 		b.Mode.INHALE:
 			maw = 30.0 + sin(v.t * 30.0) * 2.0
-	if b.chew > 0:
+	if b.grazing and b.mode == b.Mode.CHASE:      # 快咬到了：嘴張大
+		maw = 24.0
+	if v.shut_t > 0.0:          # 咬空，牙齒喀一聲合上
+		maw = 0.0
+	if b.chew > 0 and not b.grazing and v.shut_t <= 0.0:
 		maw = 4.0 + absf(sin(b.chew * 0.5)) * 9.0
 	if b.stun > 0:
 		maw = 12.0
@@ -76,7 +81,7 @@ static func chase(v) -> void:
 	if v.flash_t > 0.0:
 		Art.put(v, "Wbeast_head", Vector2(x, y))
 	# 扒著牆的手，左右輪流
-	var pace: float = 0.0 if asleep or b.stun > 0 else v.t * (3.0 + b.anger * 0.02)
+	var pace: float = 0.0 if asleep or b.stun > 0 else v.t * (5.0 + b.anger * 0.03 + (4.0 if b.mode == b.Mode.LUNGE else 0.0))
 	for i in 2:
 		var up_i := int(pace * 2.0 + i) % 2
 		var hy: float = y + (30.0 + (10.0 if up_i == 1 else 0.0)) * PX

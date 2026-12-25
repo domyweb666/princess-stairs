@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """吃塔怪的聲音，全部用算的，沒有用任何別人的音檔。紅白機那一套：方波、三角波、雜音。
-用法：python3 tools/dive_audio/make.py [music|sfx]，輸出 assets/dive/audio/*.ogg。需要 numpy、soundfile。"""
+用法：python3 tools/dive_audio/make.py [music|sfx|layers]（layers 只做連擊加速的疊層、風聲和配套的四個音效），輸出 assets/dive/audio/*.ogg。需要 numpy、soundfile。"""
 import sys
 from pathlib import Path
 import numpy as np
@@ -296,9 +296,34 @@ def danger(name, bpm, key):
     finish(name, s, .11)
 
 
+def rush(name, bpm, ch, bars=16):
+    """連擊升檔時疊上去的：十六分音符的鈸、每拍的大鼓、往上爬的琶音。長度跟那一區的主曲一樣"""
+    s = Song(bpm, bars)
+    s.drums({"h": ["xoxoxoxoxoxoxoxo"], "k": ["x...x...x...x...", "x...x...x...x.x."], "s": ["....x..o....x..o", "....x..o....x.xx"], "H": ["..x...x...x...x."]}, .42, bars)
+    s.line(arp(ch, [0, 1, 2, 3, 4, 5, 4, 3, 2, 3, 4, 5, 6, 5, 4, 3], 5), dict(PLUCK, d=.05, s=.05), .12)
+    finish(name, s, .085)
+
+
+def layers():
+    """只重做這次加的幾層，不動主曲"""
+    rush("rush0", 152, ["D,F,A", "D,F,A", "A#,D,F", "C,E,G", "D,F,A", "F,A,C", "C,E,G", "A,C#,E", "G,A#,D", "G,A#,D", "D,F,A", "D,F,A", "A#,D,F", "C,E,G", "A,C#,E", "A,C#,E"])
+    rush("rush1", 160, ["G,A#,D", "G,A#,D", "D#,G,A#", "F,A,C", "G,A#,D", "A#,D,F", "C,D#,G", "D,F#,A", "C,D#,G", "C,D#,G", "G,A#,D", "G,A#,D", "D#,G,A#", "F,A,C", "D,F#,A", "D,F#,A"])
+    rush("rush2", 168, ["E,G,B", "E,G,B", "F,A,C", "E,G,B", "E,G,B", "G,B,D", "F,A,C", "D#,F#,B", "A,C,E", "A,C,E", "E,G,B", "E,G,B", "F,A,C", "G,B,D", "D#,F#,B", "E,G,B"])
+    rush("rush3", 178, ["C,D#,G", "C,D#,G", "C#,F,G#", "C,D#,G", "C,D#,G", "D#,G,A#", "D,F,G#", "G,B,D", "G#,C,D#", "G,B,D", "F,G#,C", "D#,G,A#", "D,F,G#", "D,F,G#", "G,B,D", "G,B,F"])
+    n = S(3.0)                  # 風：兩段雜音頭尾接起來，聽不出接縫
+    x = hiss(n + S(.5))
+    x = high(low(low(x, 1500), 1900), 260)
+    k = S(.5)
+    x[:k] = x[:k] * np.linspace(0, 1, k) + x[n:n + k] * np.linspace(1, 0, k)
+    x = x[:n]
+    x *= .8 + .2 * np.sin(2 * np.pi * np.arange(n) / SR * (4 / 3.0))
+    x = x / np.sqrt(np.mean(x ** 2)) * .09
+    sf.write(OUT / "wind.ogg", x.astype(np.float32), SR, format="OGG", subtype="VORBIS")
+
+
 # ---------- 音效 ----------
 
-def sfx():
+def sfx(only=()):
     def noise(a, b, sec, d=None, hp=0):
         n = S(sec)
         x = low(hiss(n), a, b)
@@ -397,7 +422,13 @@ def sfx():
     P["unlock"] = (mix((tune(["C5", "E5", "G5", "C6", "G5", "C6", "E6"], .075), 0), (tune(["C4", "C4", "G4", "C5"], .13, .7, "t"), 0)), .5)
     P["tap"] = (mix((zip_("p", 700, 880, .04, duty=.25), 0)), .26)
     P["tick"] = (zip_("p", 520, 540, .025, duty=.25), .22)
+    P["pound"] = (mix((noise(3000, 200, .14), 0), (zip_("s", 210, 44, .16) * 1.4, 0), (noise(5000, 1200, .05) * .6, .04)), .62)
+    P["close"] = (mix((noise(1200, 9000, .3, .2, 700) * .9, 0), (sine(1500, S(.05)) * env(S(.05), .001, .02, 0) * 1.1, 0), (zip_("s", 300, 60, .16) * 1.1, 0), (tune(["D5", "A5", "D6", "A6"], .035, .8), .05)), .82)
+    P["rush"] = (mix((crush(noise(500, 7000, .5, .3), 1.8), 0), (zip_("p", 160, 1500, .42, .3, .25) * .7, 0), (zip_("s", 200, 36, .5, .3) * 1.3, .1), (tune(["D5", "A5", "D6", "F6", "A6"], .05, .8), .16)), .92)
+    P["rush_over"] = (mix((zip_("p", 900, 180, .3, .2, .25) * .6, 0), (noise(4000, 300, .3, .15) * .5, 0)), .4)
     for k, (w, peak) in P.items():
+        if only and k not in only:
+            continue
         save("s_" + k, w, peak)
     print(len(P), "個音效")
 
@@ -407,5 +438,9 @@ if __name__ == "__main__":
     what = sys.argv[1:] or ["music", "sfx"]
     if "music" in what:
         music()
+    if "music" in what or "layers" in what:
+        layers()
+    if "layers" in what:
+        sfx(["pound", "close", "rush", "rush_over"])
     if "sfx" in what:
         sfx()

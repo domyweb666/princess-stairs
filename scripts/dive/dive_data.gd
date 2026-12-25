@@ -27,10 +27,10 @@ const FEEL := {
 const TOP := [14.0, 15.6, 17.4, 22.0]   # 沒連擊、一段、二段、流星，各自的最快下墜速度
 const STOMP := [-3.6, -0.6, 4.6, 12.0]   # 踩到怪之後的速度：負的往上、正的繼續往下
 const FIRE := [1.0, 0.9, 0.8, 0.6]      # 開槍間隔的倍率
-const COMBO := [4, 12, 24]      # 空中連續打倒幾隻，子彈變強、掉更快；落地結帳
+const COMBO := [4, 12, 28]      # 空中連續打倒幾隻，子彈變強、掉更快；落地結帳
 const COMBO_GEMS := [10, 25, 50]
 const RUSH := 180               # 流星：連擊到頂的 3 秒，什麼都撞得破
-const RUSH_AGAIN := 30          # 流星結束後要再連幾隻才有下一次
+const RUSH_AGAIN := 45          # 流星結束後要再連幾隻才有下一次
 const BOOST := 34               # 驚險逃掉之後，衝刺幾拍
 const BOOST_ADD := 4.0
 
@@ -40,9 +40,9 @@ const STOP := {"stomp": 0.028, "kill": 0.012, "hit": 0.0, "blast": 0.03, "pay": 
 # ---------- 怪 ----------
 ## hp、碰到會痛的半寬半高（比圖小）、踩得到的半寬、圖的一半寬（檢查用）、寶石
 const FOES := {
-	F.JELLY: {"name": "飛史萊姆", "hp": 1, "hx": 13.0, "hy": 9.0, "stomp": 48.0, "gems": 2},
-	F.BAT: {"name": "蝙蝠", "hp": 1, "hx": 13.0, "hy": 9.0, "stomp": 48.0, "gems": 2},
-	F.SLIME: {"name": "史萊姆", "hp": 1, "hx": 13.0, "hy": 10.0, "stomp": 48.0, "gems": 2},
+	F.JELLY: {"name": "飛史萊姆", "hp": 1, "hx": 13.0, "hy": 9.0, "stomp": 48.0, "gems": 1},
+	F.BAT: {"name": "蝙蝠", "hp": 1, "hx": 13.0, "hy": 9.0, "stomp": 48.0, "gems": 1},
+	F.SLIME: {"name": "史萊姆", "hp": 1, "hx": 13.0, "hy": 10.0, "stomp": 48.0, "gems": 1},
 	F.SHELL: {"name": "頭盔史萊姆", "hp": 1, "hx": 15.0, "hy": 11.0, "stomp": 51.0, "gems": 3},
 	F.BALL: {"name": "刺球", "hp": 2, "hx": 18.0, "hy": 18.0, "stomp": 0.0, "gems": 3},
 	F.GHOST: {"name": "刺刺鬼", "hp": 3, "hx": 17.0, "hy": 17.0, "stomp": 0.0, "gems": 4},

@@ -42,6 +42,7 @@ var pull := 0.0                 # 吸氣多強
 var stun := 0
 var pain := 0                   # 痛的表情還有幾拍
 var chew := 0
+var cough := 0                  # 辣椒醬：嗆完一次要隔多久才會再嗆
 var still := 0                  # 公主停著多久了
 var low_feet := 0.0
 var bite_y := 0.0
@@ -93,6 +94,7 @@ func step(r) -> void:
 	pain = maxi(0, pain - 1)
 	chew = maxi(0, chew - 1)
 	relief = maxi(0, relief - 1)
+	cough = maxi(0, cough - 1)
 	graze_cool = maxi(0, graze_cool - 1)
 	var was := y
 	_move(r)
@@ -135,7 +137,7 @@ func _move(r) -> void:
 				r.events.append({"id": "bang", "x": Data.WIDTH / 2.0, "y": y})
 			return
 		Mode.DIVE:
-			if t > 70 and r.feet > low_feet + 620.0:
+			if t > 58 and r.feet > low_feet + 620.0:
 				r.start_boss()
 			return
 		Mode.BITE:
@@ -247,7 +249,7 @@ func _eat(r) -> void:
 		if f.kind == F.BOMB:
 			f.gone = true
 			r.foes.erase(f)
-			stun = 270
+			stun = 170
 			anger = 0.0
 			_calm()
 			r.stat.bombs += 1
@@ -260,8 +262,9 @@ func _eat(r) -> void:
 		r.foes.erase(f)
 		r.stat.eaten += 1
 		chew = 26
-		if r.has(Data.R.CHILI):
-			stun = maxi(stun, 80)
+		if r.has(Data.R.CHILI) and cough <= 0 and mode in [Mode.CHASE, Mode.TELL]:
+			stun = maxi(stun, 70)
+			cough = 420
 			_calm()
 			r.events.append({"id": "chili", "x": f.x, "y": y})
 		else:
@@ -407,7 +410,7 @@ func push(r, d: float) -> void:
 		pain = maxi(pain, 9)
 	if mode == Mode.TONGUE:
 		return
-	if r.gap() < 420.0:
+	if r.gap() < want(r) + 70.0:        # 只把牠頂回平常的距離，不會越打越遠
 		y -= d * (0.4 if mode == Mode.LUNGE else 0.8)
 	anger = maxf(0.0, anger - 1.0)
 

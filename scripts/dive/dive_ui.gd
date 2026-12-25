@@ -323,7 +323,7 @@ func _hud() -> void:
 		var id: String = "beast_icon_dizzy" if bs.stun > 0 else ("beast_icon_mad" if bs.anger > 33.0 else "beast_icon_calm")
 		var c := Vector2(W / 2.0, view.top + 24.0 + (PX if int(t * 4.0) % 2 == 0 else 0.0))
 		Art.mid(self, id, c)
-	if view.pay_t < 1.0 and r.phase == Phase.PLAY and not view.pay.is_empty() and view.banner_t <= 0.0:
+	if view.pay_t < 0.8 and r.phase == Phase.PLAY and not view.pay.is_empty() and view.banner_t <= 0.0:
 		_payout()
 	if view.banner_t > 0.0 and r.phase == Phase.PLAY:
 		var big := 72
