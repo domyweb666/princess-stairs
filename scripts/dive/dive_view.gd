@@ -1064,7 +1064,7 @@ func _draw_rooms() -> void:
 		for i in 10:
 			Art.put(self, "awn_%s_%d" % [kind, i % 2], p + Vector2(i * 24, 0))
 		var sign_c := p + Vector2(120, 66)
-		Art.mid(self, {"gun": "w_gun", "shop": "i_r_shop", "gems": "gem"}[a.kind], sign_c, false, PX)
+		Art.mid(self, {"gun": "i_umb", "shop": "i_r_shop", "gems": "gem"}[a.kind], sign_c, false, PX)
 		for s in [18.0, 198.0]:
 			Art.put(self, "torch_%d" % (int(t / 0.16) % 3), p + Vector2(s, 66))
 		if a.kind == "shop":

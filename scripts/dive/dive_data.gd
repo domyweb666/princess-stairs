@@ -124,7 +124,7 @@ const PER_AREA := 3
 const ROUTES := {
 	"plain": {"name": "往下", "say": "", "icon": "i_r_short", "len": 1.0, "foes": 0.0, "beast": 1.0},
 	"shop": {"name": "商店街", "say": "兩間商店", "icon": "i_r_shop", "len": 1.0, "foes": 0.0, "beast": 1.0},
-	"arms": {"name": "武器庫", "say": "兩把傘", "icon": "w_gun", "len": 1.0, "foes": 0.0, "beast": 1.0},
+	"arms": {"name": "武器庫", "say": "兩把傘", "icon": "i_umb", "len": 1.0, "foes": 0.0, "beast": 1.0},
 	"vault": {"name": "金庫", "say": "寶石兩倍 牠變快", "icon": "gem", "len": 1.0, "foes": 0.0, "beast": 1.18},
 	"nest": {"name": "怪窩", "say": "怪多 寶物四選一", "icon": "i_r_nest", "len": 1.0, "foes": 0.5, "beast": 1.0},
 	"short": {"name": "捷徑", "say": "很短 牠在生氣", "icon": "i_r_short", "len": 0.6, "foes": 0.0, "beast": 1.05},
