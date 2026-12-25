@@ -1,0 +1,16 @@
+{
+ "gravity": 0.55, "fall_max": 13.5,
+ "run_max": 7.6, "run_acc": 1.3, "run_stop": 1.1,
+ "jump": 11.5, "stomp_bounce": 8.8, "spring_bounce": 13.5,
+ "hp": 4, "safe_ticks": 80,
+ "ammo": 8, "ammo_cap": 14, "fire_every": 7, "recoil_cap": 4.4, "recoil": 3.6,
+ "shot_speed": 22.0, "shot_life": 27,
+ "hero_line": 390, "ceil_start": 2.5, "ceil_per_floor": 0.018, "ceil_max": 5.2, "ceil_wait": 90,
+ "ceil_push": 54, "ceil_push_tier": 8,
+ "floor_px": 288,
+ "tier_floors": [22, 55, 100],
+ "altar_every": 34,
+ "tiers_combo": [5, 10, 18],
+ "heart_price": 60, "heart_price_up": 25,
+ "graze_ticks": 28
+}

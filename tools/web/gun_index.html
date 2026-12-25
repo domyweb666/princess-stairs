@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>公主下樓梯：往下開槍試玩版</title>
+<meta name="claude:search" content="直式像素小遊戲的網頁試玩版。公主用洋傘往下開槍，一路往下掉；踩怪或落地補彈藥，不落地連續打倒怪就累積連擊，打怪會把天花板尖刺頂回去，祭壇三選一拿詞條。畫面是原版《公主下樓梯》的像素美術。動作參考 Downwell，加上小朋友下樓梯的天花板壓迫。">
+<style>
+html,body{margin:0;height:100%;background:#03050c;color:#f4f4f4;font:17px/1.6 -apple-system,"PingFang TC","Noto Sans TC",sans-serif;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#stage{position:fixed;inset:0;display:flex;justify-content:center;align-items:center}
+canvas{display:block;outline:none;touch-action:none}
+#wait{position:fixed;inset:0;background:#03050c;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:24px;text-align:center}
+#logo{width:288px;height:auto;image-rendering:pixelated}
+#wait p{margin:0;max-width:22em;color:#94b0c2}
+#bar{width:min(280px,70vw);height:12px;background:#333c57}
+#fill{height:100%;width:0;background:#ffcd75}
+#wait[hidden]{display:none}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="canvas" tabindex="0"></canvas></div>
+<div id="wait">
+<img id="logo" alt="公主下樓梯" width="192" height="73" src="data:image/png;base64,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">
+<div id="bar"><div id="fill"></div></div>
+<p id="note">正在載入，大約 __MB__ MB</p>
+</div>
+<script>
+// 合成音效，沒有音檔。遊戲呼叫 gunSound.play(名字, 第幾級)；出錯就安靜，不影響遊戲
+{
+  let ctx = null, out = null, hiss = null;
+  const last = {};
+  const wake = () => {
+    try {
+      if (!ctx) {
+        ctx = new (window.AudioContext || window.webkitAudioContext)();
+        out = ctx.createDynamicsCompressor();       // 一次很多聲音也不會破
+        out.threshold.value = -14;
+        out.ratio.value = 6;
+        const vol = ctx.createGain();
+        vol.gain.value = .8;
+        out.connect(vol).connect(ctx.destination);
+        hiss = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+        const d = hiss.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      }
+      if (ctx.state !== 'running') ctx.resume();
+    } catch (e) { ctx = null; }
+  };
+  for (const x of ['pointerdown', 'pointerup', 'touchend', 'keydown']) addEventListener(x, wake, true);
+  // 一個音：波形、起始頻率、結束頻率、秒、音量、晚幾秒
+  const tone = (type, from, to, len, vol, late = 0) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(), at = ctx.currentTime + late;
+    o.type = type;
+    o.frequency.setValueAtTime(from, at);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, to), at + len);
+    g.gain.setValueAtTime(vol, at);
+    g.gain.exponentialRampToValueAtTime(.0001, at + len);
+    o.connect(g).connect(out);
+    o.start(at);
+    o.stop(at + len + .02);
+  };
+  // 一陣雜音：低通起始、結束頻率、秒、音量
+  const noise = (from, to, len, vol, late = 0) => {
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), at = ctx.currentTime + late;
+    s.buffer = hiss;
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(from, at);
+    f.frequency.exponentialRampToValueAtTime(to, at + len);
+    g.gain.setValueAtTime(vol, at);
+    g.gain.exponentialRampToValueAtTime(.0001, at + len);
+    s.connect(f).connect(g).connect(out);
+    s.start(at, Math.random() * .5);
+    s.stop(at + len + .02);
+  };
+  const STEP = [0, 2, 4, 7, 9];                     // 五聲音階，連擊越高音越高，怎麼疊都好聽
+  const note = n => 330 * Math.pow(2, (STEP[n % 5] + 12 * Math.min(3, Math.floor(n / 5))) / 12);
+  const S = {
+    shot: n => { noise(5200, 500, .09, .3); tone('square', 520 + n * 90 + Math.random() * 40, 110, .08, .13); },
+    empty: () => tone('square', 190, 150, .035, .12),
+    jump: () => tone('square', 260, 620, .1, .08),
+    land: () => { tone('sine', 150, 55, .09, .4); noise(900, 200, .06, .14); },
+    spring: () => tone('sine', 220, 900, .22, .25),
+    hit: () => { noise(3000, 900, .05, .22); tone('square', 240, 160, .05, .1); },
+    clang: () => { tone('triangle', 1900, 1500, .12, .2); tone('square', 2700, 2500, .05, .05); },
+    break: () => { noise(2400, 260, .13, .32); tone('sine', 160, 60, .1, .22); },
+    kill: n => { noise(3600, 400, .1, .25); tone('square', note(n), note(n) * 1.02, .11, .12); },
+    stomp: n => { tone('sine', 220, 50, .14, .55); noise(2200, 200, .09, .25); tone('square', note(n), note(n) * 1.5, .13, .13); },
+    blast: () => { noise(2600, 70, .42, .6); tone('sine', 130, 32, .36, .6); },
+    coin: () => { tone('square', 1319, 1319, .04, .045); tone('square', 1760, 1760, .07, .045, .035); },
+    pay: n => { for (let i = 0; i < Math.min(8, 2 + n / 2); i++) tone('square', note(i), note(i), .09, .09, i * .045); },
+    heal: () => [0, 2, 4, 7].forEach((n, i) => tone('triangle', note(n), note(n), .16, .2, i * .07)),
+    tier: n => { tone('sawtooth', 220, 440 * (1 + n * .5), .24, .11); tone('square', 660 * (1 + n * .25), 660 * (1 + n * .25), .18, .07, .1); },
+    graze: () => tone('triangle', 900, 1500, .1, .2),
+    danger: () => tone('sine', 82, 52, .11, .5),
+    hurt: () => { tone('sawtooth', 380, 60, .3, .32); noise(1800, 120, .24, .4); },
+    altar: () => [0, 2, 4].forEach((n, i) => tone('triangle', note(n + 5), note(n + 5), .4, .18, i * .1)),
+    pick: () => [0, 4, 7, 9].forEach((n, i) => tone('square', note(n), note(n), .12, .1, i * .05)),
+    dead: () => { tone('sawtooth', 420, 40, .9, .28); noise(1200, 60, .7, .3); }
+  };
+  window.gunSound = {
+    touch: matchMedia('(pointer: coarse)').matches,
+    play: (id, n) => {
+      if (!ctx || ctx.state !== 'running' || !S[id]) return;
+      if (ctx.currentTime - (last[id] || -1) < .03) return;   // 同一拍撿很多金幣只響一次
+      last[id] = ctx.currentTime;
+      try { S[id](n || 0); } catch (e) {}
+    }
+  };
+  addEventListener('touchstart', () => { window.gunSound.touch = true; }, {capture: true, passive: true});
+}
+</script>
+<script src="index.js"></script>
+<script>
+{
+  const canvas = document.getElementById('canvas'), wait = document.getElementById('wait');
+  const note = document.getElementById('note'), fill = document.getElementById('fill');
+  // 手機鋪滿，電腦維持直式比例
+  const fit = () => {
+    const h = innerHeight, w = innerWidth / h > 0.62 ? Math.round(h * 0.5625) : innerWidth;
+    const d = Math.min(devicePixelRatio || 1, 3);       // 跟手機螢幕一樣細，像素格才會整齊
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.width = Math.round(w * d);
+    canvas.height = Math.round(h * d);
+  };
+  fit();
+  addEventListener('resize', fit);
+  document.addEventListener('touchmove', e => e.preventDefault(), {passive: false});
+  const fail = err => {
+    wait.hidden = false;
+    fill.parentNode.hidden = true;
+    note.textContent = '載入失敗，請把這行字傳給 Claude：' + (err && err.message || err);
+  };
+  try {
+    const missing = Engine.getMissingFeatures({threads: false});
+    if (missing.length) throw new Error('瀏覽器少了 ' + missing.join('、'));
+    const engine = new Engine({
+      executable: 'index', canvas, canvasResizePolicy: 0, focusCanvas: true, experimentalVK: false,
+      args: ['--audio-driver', 'Dummy'], gdextensionLibs: [],
+      fileSizes: {'index.pck': __PCK__, 'index.wasm': __WASM__}
+    });
+    engine.startGame({onProgress: (now, all) => {
+      if (all > 0) fill.style.width = Math.min(100, now / all * 100) + '%';
+    }}).then(() => { wait.hidden = true; canvas.focus(); }, fail);
+  } catch (err) { fail(err); }
+}
+</script>
+</body>
+</html>
