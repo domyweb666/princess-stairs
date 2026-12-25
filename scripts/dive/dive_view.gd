@@ -741,7 +741,7 @@ func _effects() -> void:
 			"tell":
 				if e.move == "lunge" and save.runs < 3 and told < 2:
 					told += 1
-					_say("牠要衝了！別煞車", "")
+					_say("牠要衝了！", "")
 					banner_low = true
 					banner_t = 0.75
 				sound.play("tell_" + e.move)
@@ -870,6 +870,17 @@ func _effects() -> void:
 			"boss_dizzy":
 				pop("牠暈了！隨便打", Vector2(Rules.WIDTH / 2.0, rules.boss.y - 180.0), Art.C_GOLD)
 				sound.play("swallow")
+			"boss_boom":        # 最後一下：整個畫面炸開
+				for i in 4:
+					rings.append({"p": p + Vector2((i - 1.5) * 150.0, -40.0), "r": 420.0, "t": -0.05 * i})
+				for i in 60:
+					_bit(p + Vector2(randf_range(-300, 300), 0), Vector2(randf_range(-700, 700), randf_range(-1700, -300)), [Art.C_GOLD, Art.C_MOB, Art.C_TEXT][i % 3], 3, 0.9)
+				_light(0.6, Art.C_GOLD)
+				_flash(0.25, true)
+				shake(1.0)
+				_stop(0.16)
+				sound.play("blast")
+				sound.play("rush")
 			"boss_dead":
 				_flash(0.3)
 				shake(1.0)
@@ -951,7 +962,7 @@ func _bite_bits() -> void:
 func _say(big: String, small: String, brief := false) -> void:
 	banner = [big, small, brief]
 	banner_low = rules.boss == null and rules.beast.y > rules.cam + 60.0
-	banner_t = 1.6 if brief else 1.3
+	banner_t = 0.95 if brief else 1.1
 
 
 ## 碎屑：n 是幾個像素格大。不透明，時間到直接消失
@@ -1022,7 +1033,7 @@ func _animate(delta: float) -> void:
 		q.t += delta
 		q.v.y += 1800.0 * delta
 		q.p += q.v * delta
-	falls = falls.filter(func(q): return q.t < 0.7)
+	falls = falls.filter(func(q): return q.t < 0.36)
 	if screen != Screen.RUN or rules.phase != Phase.PLAY:
 		return
 	trail.push_front(Vector2(rules.x, rules.feet))
@@ -1085,7 +1096,8 @@ func _draw() -> void:
 	for q in puffs:
 		Art.puff(self, at(q.p), q.r, q.t / 0.13)
 	for q in rings:
-		Art.ring(self, at(q.p), q.r, q.t / 0.26)
+		if q.t >= 0.0:
+			Art.ring(self, at(q.p), q.r, q.t / 0.26)
 	if rules.phase == Phase.WIN:
 		pass
 	elif rules.phase != Phase.DEAD:
@@ -1094,6 +1106,8 @@ func _draw() -> void:
 		_draw_player("dying_0", at(Vector2(rules.x, rules.feet + dead_y)), rules.face < 0)
 	if rules.boss == null:
 		Face.chase(self)
+		if rules.beast.mode == rules.beast.Mode.BITE and rules.phase == Phase.PLAY:      # 被咬的時候她要看得見
+			_draw_hero()
 	for b in bits:
 		Art.dot(self, at(b.p), b.r, b.c)
 	if screen == Screen.RUN:
@@ -1110,7 +1124,8 @@ func _draw() -> void:
 			Art.box(self, box, Art.C_HURT)
 	if not shout.is_empty() and shout.t < shout.long and screen == Screen.RUN and rules.phase == Phase.PLAY:
 		var hop := Art.snap(18.0 * maxf(0.0, 1.0 - shout.t / 0.08))
-		outlined(shout.s, at(Vector2(rules.x, rules.feet)) + Vector2(0, -186.0 - hop), shout.c, 72)
+		var under := shout.rank == 4        # 受傷的字放腳下，不跟牠的臉疊在一起
+		outlined(shout.s, at(Vector2(rules.x, rules.feet)) + Vector2(0, 150.0 + hop if under else -186.0 - hop), shout.c, 72)
 	for q in pops:
 		outlined(q.s, Vector2(WALL + q.p.x, top + q.p.y - 90.0 * q.t), q.c, q.px)
 
@@ -1460,7 +1475,9 @@ func _draw_hero() -> void:
 		Art.stand(self, um + "0", p + Vector2(rules.face * 27, 0))
 	else:
 		Art.stand(self, um + ("2" if open > 0.45 or rules.gliding else ("1" if open > 0.05 else "0")), p + Vector2(0, 33), flip)
-	if rules.safe <= 0 or pose.begins_with("dying") or (rules.tick / 4) % 2 == 0:
+	if rules.safe > 0 and not pose.begins_with("dying") and (rules.tick / 4) % 2 != 0:
+		_draw_shade(pose, p, flip, Art.C_TEXT)      # 無敵的時候閃白，不要整個不見
+	else:
 		var hot := rules.hot()
 		if tr > 0 or hot:       # 變強了：外面一圈亮邊，公主本人不變色
 			_draw_shade(pose, p, flip, Art.C_GOLD if tr < 3 else Art.C_TEXT)
@@ -1477,7 +1494,7 @@ func _draw_hero() -> void:
 	Art.pips(self, p + Vector2(x, -84), n, n if off else rules.ammo, 9.0 if n <= 10 else 6.0, 12, Art.C_HURT if off else (Art.C_MOB if few else Art.C_GOLD), 14)
 	if rules.combo >= 2 and rules.near_item.is_empty():
 		var y := -96.0 - (15.0 if n > 14 else 0.0) - Art.snap(combo_pop * 9.0)
-		outlined(str(rules.combo), p + Vector2(0, y), Art.C_TEXT if tr == 0 else Art.C_GOLD, 36 if tr < 2 else 72)
+		outlined(str(rules.combo), p + Vector2(0, y), Art.C_GOLD if tr in [1, 2] else Art.C_TEXT, 36 if tr < 2 else 72)
 		if tr < 3 or rules.boss == null:       # 離下一檔還差幾隻；流星的時候是還剩多久
 			var goal := rules.next_tier()
 			var share: float = clampf(float(rules.combo - goal[0]) / maxf(1.0, goal[1] - goal[0]), 0.0, 1.0)

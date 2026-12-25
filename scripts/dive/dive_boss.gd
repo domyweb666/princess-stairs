@@ -13,7 +13,7 @@ const BOUNCE := 15.4           # 踩在臉上彈多高：重力變大以後，�
 const VIEW := 1000.0             # 臉離畫面上緣多遠
 const M0 := 168.0               # 嘴的左右邊界
 const M1 := 504.0
-const HP := [170, 400, 1050]
+const HP := [170, 400, 940]
 const NAMES := ["吃塔怪", "吃鐘的吃塔怪", "吞火的吃塔怪"]
 
 var y := 0.0
@@ -90,23 +90,25 @@ func step(r) -> void:
 				hot_t = 0
 			if t == 1 and area == 1 and angry():
 				gears = [[40.0, 1]] if r.x > Data.WIDTH / 2.0 else [[Data.WIDTH - 40.0, -1]]   # 從離她遠的那邊滾出來
-			if t > (112 if not angry() else 84) or stomps >= 3 and t > 26:
+			if t > (88 if not angry() else 62) or stomps >= 3 and t > 22:
 				_choose(r)
 		Mode.TELL:
-			if t >= 42:
+			if t >= (38 if not angry() else 34):
 				_open(r)
 		Mode.OPEN:
 			_attack(r)
-			if t > (150 if move != "suck" else 190):
+			if t > (134 if move != "suck" else 180):
 				_close()
 		Mode.DIZZY:
 			suck = 0.0
-			if t > 150:
+			if t > 134:
 				_close()
 		Mode.DYING:
 			if t % 7 == 0 and t < 100:
-				r.events.append({"id": "blast", "x": r.rng.randf_range(60.0, Data.WIDTH - 60.0), "y": y + r.rng.randf_range(0.0, 120.0), "r": 90.0})
+				r.events.append({"id": "blast", "x": r.rng.randf_range(60.0, Data.WIDTH - 60.0), "y": y + r.rng.randf_range(-60.0, 120.0), "r": 90.0 + t})
 				r._spill(r.rng.randf_range(100.0, Data.WIDTH - 100.0), y - 20.0, 4)
+			if t == 76:
+				r.events.append({"id": "boss_boom", "x": Data.WIDTH / 2.0, "y": y})
 			if t > 76:
 				y += (t - 76) * 0.5
 			r.safe = maxi(r.safe, 2)
@@ -160,7 +162,7 @@ func _close() -> void:
 func _attack(r) -> void:
 	match move:
 		"fan":
-			if t % 44 == 16 and shots_left > 0:
+			if t % (36 if not angry() else 29) == 14 and shots_left > 0:
 				shots_left -= 1
 				var n := 3 if area < 2 or not angry() else 5
 				var base := clampf((r.x - Data.WIDTH / 2.0) * 0.013, -3.0, 3.0)
@@ -184,7 +186,7 @@ func _attack(r) -> void:
 				if r.safe <= 0:
 					r._hurt(Cause.TONGUE)
 		"cross":                     # 兩邊牆上輪流射
-			if t % 40 == 20 and shots_left > 0:
+			if t % (36 if not angry() else 30) == 16 and shots_left > 0:
 				shots_left -= 1
 				var left: bool = r.rng.randf() < 0.5
 				var h: float = clampf(r.feet - 20.0, r.cam + 240.0, y - 130.0)
@@ -192,7 +194,7 @@ func _attack(r) -> void:
 				orbs.append({"left": not left, "h": h - 190.0, "t": 0, "v": 4.2})
 				r.events.append({"id": "orb_tell", "x": 10.0 if left else Data.WIDTH - 10.0, "y": h})
 		"pillar":
-			if t % 58 == 8 and shots_left > 0:
+			if t % (50 if not angry() else 42) == 8 and shots_left > 0:
 				shots_left -= 1
 				pillars.append([clampf(r.x, 60.0, Data.WIDTH - 60.0), age + 46])
 				if angry():

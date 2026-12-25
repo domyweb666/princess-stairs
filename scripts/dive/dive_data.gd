@@ -29,8 +29,8 @@ const STOMP := [-3.6, -0.6, 4.6, 12.0]   # 踩到怪之後的速度：負的往�
 const FIRE := [1.0, 0.9, 0.8, 0.6]      # 開槍間隔的倍率
 const COMBO := [4, 12, 28]      # 空中連續打倒幾隻，子彈變強、掉更快；落地結帳
 const COMBO_GEMS := [10, 25, 50]
-const RUSH := 180               # 流星：連擊到頂的 3 秒，什麼都撞得破
-const RUSH_AGAIN := 45          # 流星結束後要再連幾隻才有下一次
+const RUSH := 170               # 流星：連擊到頂的 2.8 秒，什麼都撞得破
+const RUSH_AGAIN := 34          # 流星結束後要再連幾隻才有下一次
 const BOOST := 34               # 驚險逃掉之後，衝刺幾拍
 const BOOST_ADD := 4.0
 

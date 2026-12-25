@@ -319,7 +319,7 @@ func _hud() -> void:
 		Art.part(self, "i_pause", Rect2(0, 0, 12, 10), b.get_center() - Vector2(18, 15))
 	# 怪獸在畫面外：上緣露一張小臉，離多遠看箭頭快慢
 	var bs := r.beast
-	if bs.active() and r.boss == null and bs.y < r.cam - 12.0 and not r.frozen:
+	if bs.active() and r.boss == null and bs.y < r.cam - 12.0 and not r.frozen and view.banner_t <= 0.0 and view.pay_t >= 0.8:
 		var id: String = "beast_icon_dizzy" if bs.stun > 0 else ("beast_icon_mad" if bs.anger > 33.0 else "beast_icon_calm")
 		var c := Vector2(W / 2.0, view.top + 24.0 + (PX if int(t * 4.0) % 2 == 0 else 0.0))
 		Art.mid(self, id, c)
@@ -329,8 +329,7 @@ func _hud() -> void:
 		var big := 72
 		var by: float = view.top + 150.0 if r.boss == null else view.top + 220.0
 		if view.banner_low:     # 牙齒在畫面上：寫在牠臉上，不擋她，也不擋下面要來的東西
-			big = 36
-			by = _on_face()
+			by = _on_face() - 30.0
 		if view.banner[2]:
 			var bar := Rect2(24.0, view.top + 51.0, W - 48.0, 102.0)
 			draw_rect(bar, C_BG)

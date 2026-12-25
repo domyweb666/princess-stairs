@@ -562,6 +562,8 @@ func _bubble() -> void:
 						near_item = it
 	if frozen and not grounded and rush == 0:   # 進了泡泡就飄下來，不會衝過頭
 		vy = minf(vy, 7.0)
+	if frozen and not was:
+		beast.calm_down()
 	if frozen != was:
 		events.append({"id": "bubble", "on": frozen, "x": x, "y": feet})
 
@@ -935,7 +937,9 @@ func _refill() -> void:
 
 func _land(kind: int, row: int) -> void:
 	var hard := vy
-	if rush > 0:                # 流星落地：炸開一圈
+	if rush > 0 and kind == T.PLANK:       # 流星衝進側洞：先收著，出去接著燒
+		rush = maxi(rush, 100)
+	elif rush > 0:              # 流星落地：炸開一圈
 		_blast(x, feet - 10.0, 4, 190.0)
 		events.append({"id": "crash", "x": x, "y": feet})
 		_rush_over()
@@ -1333,7 +1337,11 @@ func _hurt(cause: int, f: Foe = null) -> void:
 		return
 	boost = 0
 	hp -= 1
-	safe = int(FEEL.safe) * (2 if has(R.CANDLE) else 1)
+	safe = int(FEEL.safe) * (2 if has(R.CANDLE) else 1) + (30 if opts.first else 0)
+	if cause == Cause.BITE:     # 被咬到：連擊掉回第一檔
+		combo = mini(combo, Data.COMBO[0])
+		rush_from = 0
+		rush_at = Data.COMBO[2]
 	burning = has(R.CANDLE)
 	hits.append({"cause": cause, "floor": floor_n(), "kind": -1 if f == null else f.kind, "stage": stage_name(),
 		"note": "%s %s 怒%d 速%.0f 地%s 彈%d x%d" % [Beast.Mode.keys()[beast.mode], beast.move, beast.anger, vy, "有" if grounded else "無", ammo, x]})
@@ -1738,7 +1746,7 @@ func end_boss() -> void:
 		phase = Phase.WIN
 		events.append({"id": "win"})
 		return
-	next_row = int(maxf(low + 700.0, feet + 240.0) / CELL)
+	next_row = int(maxf(low + 420.0, feet + 240.0) / CELL)
 	_add_rest(true)
 	beast.mode = Beast.Mode.AWAY
 	beast.low_feet = 1e12       # 等公主離開樓梯間才爬回來

@@ -31,6 +31,7 @@ var move := ""                  # 正在準備或正在出的招
 var anger := 0.0                # 0 到 100
 var cool := 260
 var burst := 0
+var hang := 0                   # 貼在她後面沒動作幾拍了
 var relief := 0                 # 還要喘幾拍
 var pace := 0.0                 # 這一拍實際爬了多快，畫面用
 var grazing := false            # 正貼在她頭上，還沒逃掉也還沒咬到
@@ -181,6 +182,12 @@ func _move(r) -> void:
 		Mode.CHASE:
 			_follow(r)
 			cool -= 1
+			if r.gap() < want(r) + 90.0 and relief <= 0:       # 貼著不動太久會變成背景，差不多就要出招
+				hang += 1
+				if hang > (190 if r.opts.first and r.stage < 2 else 105):
+					cool = mini(cool, 0)
+			else:
+				hang = 0
 			if cool <= 0:
 				_pick(r)
 		Mode.TELL:
@@ -287,7 +294,19 @@ func _eat(r) -> void:
 			r.events.append({"id": "eat", "x": f.x, "y": y, "kind": f.kind})
 
 
+## 她躲進側洞：這一招作廢，出來先給一口氣
+func calm_down() -> void:
+	if not mode in [Mode.CHASE, Mode.TELL, Mode.LUNGE, Mode.TONGUE, Mode.INHALE, Mode.BACK]:
+		return
+	_calm()
+	grazing = false
+	graze_cool = 60
+	relief = 70
+	cool = 110
+
+
 func _calm() -> void:
+	hang = 0
 	mode = Mode.CHASE
 	move = ""
 	tongue = 0.0
@@ -301,6 +320,7 @@ func _pick(r) -> void:
 	if moves.is_empty() or r.frozen or r.smash() or r.gap() > 600.0 or not r.rest.is_empty() and r.rest.gate - r.feet < 700.0:
 		cool = 30
 		return
+	hang = 0
 	move = moves[r.rng.randi_range(0, moves.size() - 1)]
 	mode = Mode.TELL
 	t = 0
