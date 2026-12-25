@@ -17,6 +17,11 @@ func _init() -> void:
 		return
 	if a[0] == "sim":
 		print(sim(a[1], a[2], int(a[3]), kv))
+	if a[0] == "trace":
+		for i in int(a[3]):
+			var r := run_one(a[1], a[2], i + int(kv.get("from", 0)), kv)
+			for h in r.hits:
+				print("%d %s %s樓 %s %s｜%s" % [i, h.stage, h.floor, Rules.Cause.keys()[h.cause], "" if h.kind < 0 else Data.FOES[h.kind].name, h.note])
 	quit()
 
 
@@ -49,7 +54,7 @@ static func run_one(skill: String, how: String, s: int, kv: Dictionary) -> Rules
 			mark = maxf(r.feet, mark)
 			mark_t = r.tick
 		elif r.tick - mark_t > 60 * 60:
-			r.set_meta("stuck", "%d 種子 %d 樓 %d x %d grounded %s frozen %s rest %s" % [r.tick, s, r.floor_n(), r.x, r.grounded, r.frozen, r.resting])
+			r.set_meta("stuck", "%d 種子 %d 樓 %d x %d grounded %s frozen %s rest %s beast %s %s y%d feet%d stun%d 首領%s 下面%s" % [r.tick, s, r.floor_n(), r.x, r.grounded, r.frozen, r.resting, r.beast.Mode.keys()[r.beast.mode], r.beast.move, r.beast.y, r.feet, r.beast.stun, r.boss != null, range(3).map(func(k): return r.rows.get(roundi(r.feet / 48.0) + k, []))])
 			break
 	return r
 

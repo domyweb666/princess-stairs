@@ -108,15 +108,15 @@ const OUTFITS := {
 const AREAS := ["城堡塔樓", "鐘樓機房", "熔岩深處"]
 ## floors 幾樓、speed 怪獸基本速度（px/拍）、tier 用到第幾段難度的關卡、moves 怪獸會的招
 const STAGES := [
-	{"area": 0, "floors": 20, "speed": 2.3, "tier": 0, "moves": []},
-	{"area": 0, "floors": 24, "speed": 2.7, "tier": 1, "moves": ["lunge"]},
-	{"area": 0, "floors": 26, "speed": 3.0, "tier": 2, "moves": ["lunge", "tongue"]},
-	{"area": 1, "floors": 26, "speed": 3.1, "tier": 0, "moves": ["lunge", "spit"]},
-	{"area": 1, "floors": 28, "speed": 3.4, "tier": 1, "moves": ["lunge", "tongue", "spit"]},
-	{"area": 1, "floors": 30, "speed": 3.7, "tier": 2, "moves": ["lunge", "tongue", "spit"]},
-	{"area": 2, "floors": 28, "speed": 3.8, "tier": 0, "moves": ["lunge", "tongue", "inhale"]},
-	{"area": 2, "floors": 30, "speed": 4.1, "tier": 1, "moves": ["lunge", "tongue", "spit", "inhale"]},
-	{"area": 2, "floors": 32, "speed": 4.4, "tier": 2, "moves": ["lunge", "tongue", "spit", "inhale"]},
+	{"area": 0, "floors": 14, "speed": 2.00, "tier": 0, "moves": []},
+	{"area": 0, "floors": 18, "speed": 2.35, "tier": 1, "moves": ["lunge"]},
+	{"area": 0, "floors": 22, "speed": 2.80, "tier": 2, "moves": ["lunge", "tongue"]},
+	{"area": 1, "floors": 24, "speed": 3.30, "tier": 0, "moves": ["lunge", "spit"]},
+	{"area": 1, "floors": 26, "speed": 3.70, "tier": 1, "moves": ["lunge", "tongue", "spit"]},
+	{"area": 1, "floors": 28, "speed": 4.10, "tier": 2, "moves": ["lunge", "tongue", "spit"]},
+	{"area": 2, "floors": 28, "speed": 4.30, "tier": 0, "moves": ["lunge", "tongue", "inhale"]},
+	{"area": 2, "floors": 30, "speed": 4.70, "tier": 1, "moves": ["lunge", "tongue", "spit", "inhale"]},
+	{"area": 2, "floors": 32, "speed": 5.10, "tier": 2, "moves": ["lunge", "tongue", "spit", "inhale"]},
 ]
 const PER_AREA := 3
 

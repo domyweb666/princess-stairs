@@ -109,6 +109,7 @@ var combo := 0
 var graze := 0
 var grazed := false
 var last_ground := -99
+var sold := {}                  # 每種東西買過幾次，越買越貴
 var frozen := false             # 在側洞的泡泡裡，時間停住
 var near_item := {}             # 側洞裡站在哪個東西前面
 
@@ -224,6 +225,11 @@ func tile(row: int, col: int) -> int:
 
 
 ## 怪獸的牙齒離頭頂還有多遠
+## 怪獸這一拍跑多快
+func speed_now() -> float:
+	return beast.speed(self)
+
+
 func gap() -> float:
 	return feet - HEAD - beast.y
 
@@ -236,8 +242,9 @@ func can_spike() -> bool:
 	return (has(R.SPIKEBOOT) and spike_ok) or opts.outfit == "bee"
 
 
+## 越深越貴，同一種東西買過一次就漲兩成
 func price(kind: String) -> int:
-	var p: float = Data.GOODS[kind].price * (1.0 + area() * 0.45 + int(opts.hard) * 0.12)
+	var p: float = Data.GOODS[kind].price * (1.0 + area() * 0.6 + int(opts.hard) * 0.12) * pow(1.22, int(sold.get(kind, 0)))
 	return int(p * (0.5 if opts.outfit == "santa" else 1.0))
 
 
@@ -794,6 +801,8 @@ func _take(it: Dictionary) -> void:
 		return
 	gems -= it.price
 	it.sold = true
+	if it.price > 0:
+		sold[it.kind] = sold.get(it.kind, 0) + 1
 	stat.bought += 1
 	events.append({"id": "take", "x": it.x, "y": feet, "item": it})
 	match it.kind:
@@ -1080,7 +1089,8 @@ func _hurt(cause: int, f: Foe = null) -> void:
 	hp -= 1
 	safe = int(FEEL.safe) * (2 if has(R.CANDLE) else 1)
 	burning = has(R.CANDLE)
-	hits.append({"cause": cause, "floor": floor_n(), "kind": -1 if f == null else f.kind, "stage": stage_name()})
+	hits.append({"cause": cause, "floor": floor_n(), "kind": -1 if f == null else f.kind, "stage": stage_name(),
+		"note": "%s %s 怒%d 速%.0f 地%s 彈%d x%d" % [Beast.Mode.keys()[beast.mode], beast.move, beast.anger, vy, "有" if grounded else "無", ammo, x]})
 	events.append({"id": "hurt", "cause": cause, "x": x, "y": feet, "foe": f})
 	if hp <= 0:
 		phase = Phase.DEAD

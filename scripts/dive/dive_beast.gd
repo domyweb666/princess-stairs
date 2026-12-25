@@ -96,7 +96,7 @@ func step(r) -> void:
 				r.start_boss()
 			return
 		Mode.AWAY:
-			if r.feet > low_feet + 480.0:
+			if r.feet > low_feet + 480.0 or t > 260:
 				mode = Mode.CHASE
 				t = 0
 				y = r.cam - 260.0
@@ -193,7 +193,7 @@ func _eat(r) -> void:
 			_calm()
 			r.events.append({"id": "chili", "x": f.x, "y": y})
 		else:
-			anger = minf(100.0, anger + 2.6)
+			anger = minf(100.0, anger + 1.5 + r.stage * 0.22)
 			burst = maxi(burst, 26)
 			r.events.append({"id": "eat", "x": f.x, "y": y, "kind": f.kind})
 
