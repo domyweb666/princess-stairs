@@ -1,38 +1,45 @@
 extends Node2D
-## 往下開槍原型的畫面、操作和打擊感。規則都在 gun_rules.gd。
+## 往下開槍原型的世界、操作和打擊感。規則都在 gun_rules.gd，貼在螢幕上的東西（血、標題、按鈕、祭壇、結算）在 gun_ui.gd。
+## 畫法照原版（STYLE_GUIDE.md）：一點 3 px、座標對齊、不透明、不旋轉不拉伸圖片。
 ## 手機：左下角左右移動，右半邊跳和開槍。電腦：方向鍵加空白鍵。
 
 const Rules := preload("res://scripts/gun/gun_rules.gd")
 const Art := preload("res://scripts/gun/gun_art.gd")
 const Bot := preload("res://scripts/gun/gun_bot.gd")
+const Ui := preload("res://scripts/gun/gun_ui.gd")
 const T := Rules.T
 const F := Rules.F
 const Cause := Rules.Cause
 const FONT := preload("res://assets/fonts/Cubic_11.ttf")
-const HERO := {
-	"idle": [preload("res://assets/player/idle_0.png"), preload("res://assets/player/idle_1.png")],
-	"run": [preload("res://assets/player/run_0.png"), preload("res://assets/player/run_1.png"), preload("res://assets/player/run_2.png"), preload("res://assets/player/run_3.png")],
-	"fall": [preload("res://assets/player/fall_0.png"), preload("res://assets/player/fall_1.png")],
-	"bounce": [preload("res://assets/player/bounce_0.png")],
-	"dying": [preload("res://assets/player/dying_0.png"), preload("res://assets/player/dying_1.png"), preload("res://assets/player/dying_2.png")],
-}
-const SLIME := [preload("res://assets/mobs/slime_0.png"), preload("res://assets/mobs/slime_1.png")]
-const BAT := [preload("res://assets/mobs/bat_0.png"), preload("res://assets/mobs/bat_1.png"), preload("res://assets/mobs/bat_2.png")]
 
 const W := 720.0
 const WALL := 24.0
+const PX := 3.0
+const TILE := Art.TILE
 const TICK := 1.0 / 60.0
-const STRIP := 100.0            # 最上面放血量和層數的一條
-const NEED := 1080.0            # 至少要看到這麼高的井，不夠就整個縮小
+const STRIP := 100.0            # 井的上緣離螢幕頂多遠，上面疊血量和樓層
+const NEED := 1080.0            # 至少要看到這麼高的井，不夠就整個畫面一起縮小
 const FIRE_X := 0.54            # 手指在這條線右邊＝跳和開槍
 const AGAIN_AFTER := 0.45
 const FIRE_KEYS := [KEY_SPACE, KEY_DOWN, KEY_S, KEY_UP, KEY_W, KEY_Z, KEY_X, KEY_J, KEY_K, KEY_ENTER]
+## 主題跟原版一樣：第 31 樓換熔岩
+const THEMES := [
+	{"from": 0, "name": "城堡塔樓", "speed": 0.35, "bg": preload("res://scenes/bg/castle.tscn")},
+	{"from": 31, "name": "熔岩深處", "speed": 0.3, "bg": preload("res://scenes/bg/lava.tscn")},
+]
+const BG_H := 64 * TILE
+const REST_Y := 72.0
+const TEETH_LOW := 21.0         # 尖刺圖只有 24 高，往下移到剛好在判定會被刺到的地方碰到皇冠
 
 var cfg: Dictionary
 var rules: Rules
 var font: FontFile
-var tex := {}
-var H := 1280.0
+var ui: Ui
+var bg_root: Node2D
+var theme_idx := -1
+var H := 1280.0                 # 畫面高，單位跟 W 一樣
+var side := 0.0                 # 畫面比 720 寬的時候，井的左右各多出多少
+var top := STRIP
 var band := 0.0                 # 下面放按鈕的高度，沒有觸控就是 0
 var z := 1.0
 var acc := 0.0
@@ -40,6 +47,7 @@ var t := 0.0
 var started := false
 var runs := 0
 var best := 0
+var old_best := 0
 var js: JavaScriptObject = null
 
 # 操作
@@ -52,12 +60,12 @@ var touch := false
 var freeze := 0.0
 var shake := 0.0
 var kick := 0.0                 # 開槍時鏡頭頓一下
-var flash := 0.0
 var open := 0.0                 # 洋傘撐開多少
 var squash := 0.0
 var muzzle := 0.0
 var empty_t := 0.0
 var combo_pop := 0.0
+var heart_t := 0.0              # 剛掉的那顆心還要閃多久
 var last_tier := 0
 var jolt := 0.0                 # 天花板被頂回去時抖一下
 var bits: Array = []
@@ -68,6 +76,8 @@ var trail: Array = []
 var beat := 0.0
 
 var dead_t := 0.0
+var dead_y := 0.0
+var dead_vy := 0.0
 var altar_t := 0.0
 var cursor := 1
 var picked := -1
@@ -75,8 +85,11 @@ var picked_t := 0.0
 var pay_t := 9.0
 var pay_n := 0
 var pay_c := 0
+var banner := ""
+var banner_t := 0.0
 
 # 桌面版自動試玩和截圖用：--auto=一般 --style=air --seed=3 --shots=資料夾 --every=6 --from=0 --max=600 --touch=1
+# --theme=1 一開始就是熔岩，只換畫面
 var auto := {}
 var bot: Bot = null
 var frame := 0
@@ -87,8 +100,6 @@ func _ready() -> void:
 	font.antialiasing = TextServer.FONT_ANTIALIASING_NONE
 	font.hinting = TextServer.HINTING_NONE
 	font.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
-	tex.slime = SLIME.map(func(i): return Art.recolor(i, 0.48))
-	tex.bat = BAT.map(func(i): return Art.recolor(i, 0.55))
 	cfg = Rules.load_cfg()
 	if OS.has_feature("web"):       # 專案開了滑鼠模擬觸控，Godot 會一直說有觸控，要問瀏覽器
 		js = JavaScriptBridge.get_interface("gunSound")
@@ -99,33 +110,85 @@ func _ready() -> void:
 		if a.begins_with("--") and "=" in a:
 			auto[a.get_slice("=", 0).trim_prefix("--")] = a.get_slice("=", 1)
 	touch = touch or auto.has("touch")
+	bg_root = Node2D.new()
+	bg_root.scale = Vector2(PX, PX)
+	bg_root.z_index = -2
+	add_child(bg_root)
+	var layer := CanvasLayer.new()
+	layer.layer = 10
+	add_child(layer)
+	ui = Ui.new()
+	ui.view = self
+	ui.font = font
+	layer.add_child(ui)
+	_layout()
 	_new_run()
 
 
 func _new_run() -> void:
+	old_best = best
 	rules = Rules.new(cfg, int(auto.get("seed", randi() & 0x7fffffff)), runs == 0)
 	started = runs > 0
 	runs += 1
 	acc = 0.0
 	freeze = 0.0
 	shake = 0.0
-	flash = 0.0
 	dead_t = 0.0
 	altar_t = 0.0
 	picked = -1
 	pay_t = 9.0
+	banner_t = 0.0
+	heart_t = 0.0
 	last_tier = 0
 	for a in [bits, pops, rings, falls, trail]:
 		a.clear()
 	if auto.has("auto"):
 		started = true
 		bot = Bot.new(rules, auto.auto, auto.get("style", "air"), 7)
+	_set_theme(false)
+
+
+## 畫面太矮就把整個畫面（字和按鈕也一起）縮小，每個像素才會一樣大
+func _layout() -> void:
+	var win := Vector2(get_window().size)
+	var h := W * win.y / maxf(win.x, 1.0)
+	var low := clampf(h * 0.21, 200.0, 300.0) if touch else 0.0
+	z = minf(1.0, (h - STRIP - low) / NEED)
+	var want := Vector2i(roundi(W / z), 1280)
+	if get_window().content_scale_size != want:
+		get_window().content_scale_size = want
+	var size := get_viewport_rect().size
+	H = size.y
+	side = Art.snap((size.x - W) / 2.0)
+	top = Art.snap(STRIP / z)
+	band = Art.snap(low / z)
+	ui.layout(H, 0.0)
+	ui.position.x = side
+
+
+func _set_theme(tell: bool) -> void:
+	var want := 0
+	for i in THEMES.size():
+		if rules.floor_n() >= int(THEMES[i].from) or i <= int(auto.get("theme", "0")):
+			want = i
+	if tell:                    # 跳回上一樓不會換回去
+		want = maxi(want, theme_idx)
+	if want == theme_idx:
+		return
+	theme_idx = want
+	for n in bg_root.get_children():
+		n.queue_free()
+	for j in 3:
+		var inst: Node2D = THEMES[want].bg.instantiate()
+		inst.position.y = j * 64 * 8
+		bg_root.add_child(inst)
+	if tell:
+		banner = "進入%s！" % THEMES[want].name
+		banner_t = 2.0
 
 
 func _process(delta: float) -> void:
-	H = get_viewport_rect().size.y
-	band = clampf(H * 0.21, 200.0, 300.0) if touch else 0.0
-	z = minf(1.0, (H - STRIP - band) / NEED)
+	_layout()
 	delta = TICK if auto.has("shots") else minf(delta, 0.1)
 	t += delta
 	_decay(delta)
@@ -133,7 +196,12 @@ func _process(delta: float) -> void:
 		freeze -= delta
 	else:
 		_advance(delta)
+	if rules.phase != Rules.Phase.DEAD:
+		_set_theme(true)
+	bg_root.position = Vector2(0, Art.snap(-fposmod(rules.cam * float(THEMES[theme_idx].speed), BG_H)))
+	position = Vector2(side + Art.snap(randf_range(-shake, shake)), Art.snap(randf_range(-shake, shake) - kick))
 	queue_redraw()
+	ui.queue_redraw()
 	if auto.has("shots"):
 		_capture()
 
@@ -155,6 +223,8 @@ func _advance(delta: float) -> void:
 					_sound("break")
 		Rules.Phase.DEAD:
 			dead_t += delta
+			dead_vy = minf(dead_vy + 1900.0 * delta, 950.0)
+			dead_y += dead_vy * delta
 			if bot != null and dead_t > 2.0:
 				_new_run()
 		_:
@@ -186,6 +256,11 @@ func _fire() -> bool:
 	return tapped or not firing.is_empty() or FIRE_KEYS.any(func(k): return Input.is_key_pressed(k))
 
 
+## 手指的座標換成 720 寬的螢幕，跟畫面縮多小無關
+func _screen(p: Vector2) -> Vector2:
+	return p * z
+
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.pressed:
@@ -194,7 +269,7 @@ func _input(event: InputEvent) -> void:
 			steer.erase(event.index)
 			firing.erase(event.index)
 	elif event is InputEventScreenDrag:
-		_drag(event.index, event.position)
+		_drag(event.index, _screen(event.position))
 	elif event is InputEventKey and event.pressed and not event.echo:
 		_key(event.keycode)
 
@@ -204,14 +279,14 @@ func _down(i: int, p: Vector2) -> void:
 		touch = bool(js.touch)
 	if rules.phase == Rules.Phase.ALTAR:
 		for c in rules.cards.size():
-			if _card(c).grow(8).has_point(p):
+			if ui.card(c).grow(8).has_point(p - Vector2(side, 0)):
 				_choose(c)
 	elif rules.phase == Rules.Phase.DEAD:
 		if dead_t > AGAIN_AFTER:
 			_new_run()
 	else:
 		started = true
-		_hold(i, p)
+		_hold(i, _screen(p))
 
 
 func _hold(i: int, p: Vector2) -> void:
@@ -282,8 +357,8 @@ func _effects() -> void:
 				muzzle = 1.0
 				kick = 7.0 + e.tier * 2.0
 				shake = maxf(shake, 2.5 + e.tier)
-				for i in 2:         # 花瓣當彈殼
-					_bit(p + Vector2(0, -8), Vector2(randf_range(-260, 260), randf_range(-420, -160)), Art.PINK, 7, 0.5)
+				for i in 2:         # 彈殼
+					_bit(p + Vector2(0, -8), Vector2(randf_range(-260, 260), randf_range(-420, -160)), Art.C_GOLD, 2, 0.4)
 				_sound("shot", e.tier)
 			"empty":
 				empty_t = 1.0
@@ -295,7 +370,7 @@ func _effects() -> void:
 			"airstep":
 				squash = -1.0
 				open = 1.0
-				_ring(p, 70, Art.CYAN)
+				_burst(p, Art.C_GEM, 8, 320)
 				_sound("jump")
 			"land":
 				if e.v > 6.0:
@@ -305,67 +380,68 @@ func _effects() -> void:
 				_sound("land")
 			"spring":
 				squash = -1.0
-				_ring(p, 90, Art.GREEN)
+				_burst(p, Art.C_GOLD, 10, 420)
 				_sound("spring")
 			"graze":
-				_pop("輕點！", p + Vector2(0, -110), Art.PINK, 36)
-				_ring(p, 60, Art.PINK)
+				_pop("輕點！", p + Vector2(0, -110), Art.C_GEM)
+				_burst(p, Art.C_GEM, 8, 320)
 				_sound("graze")
 			"hit":
-				_burst(p, Art.WHITE, 6, 340)
+				_burst(p, Art.C_TEXT, 6, 340)
 				shake = maxf(shake, 4.0)
 				_sound("hit")
 			"clang":
-				_burst(p, Art.STEEL, 7, 420)
+				_burst(p, Art.C_DIM, 7, 420)
 				_sound("clang")
 			"spark":
-				_burst(p, Art.SHOT[0], 4, 260)
+				_burst(p, Art.C_GOLD, 4, 260, 1)
 			"crack":
-				_burst(p, Art.RED, 6, 260)
+				_burst(p, Art.C_MOB, 6, 260)
 				_sound("hit")
 			"break":
-				var c: Color = {T.STONE: Art.STONE, T.BRICK: Art.BRICK_TOP, T.COIN_BRICK: Art.GOLD, T.SPIKE: Art.RED, T.SPRING: Art.GREEN, T.ALTAR: Art.GOLD}[e.kind]
+				var c: Array = {T.STONE: [Art.C_GRASS, Art.C_DIM], T.BRICK: [Art.C_DIM, Art.C_STONE], T.COIN_BRICK: [Art.C_DIM, Art.C_STONE], T.SPIKE: [Art.C_MOB, Art.C_HURT], T.SPRING: [Art.C_GOLD, Art.C_TEXT], T.ALTAR: [Art.C_GOLD, Art.C_CARPET]}[e.kind]
 				for i in 6:
-					_bit(p + Vector2(randf_range(-18, 18), randf_range(-14, 14)), Vector2(randf_range(-260, 260), randf_range(-120, 420)), c, randf_range(9, 17), 0.6)
+					_bit(p + Vector2(randf_range(-18, 18), randf_range(-14, 14)), Vector2(randf_range(-260, 260), randf_range(-120, 420)), c[i % 2], 2 + i % 2, 0.6)
 				if e.kind != T.ALTAR and e.kind != T.SPRING:
 					shake = maxf(shake, 5.0)
 					_sound("break")
 			"kill":
 				_killed(e, p)
 			"blast":
-				_ring(p, Rules.BLAST_R, Art.GOLD)
-				_burst(p, Art.GOLD, 22, 760)
+				_ring(p, Rules.BLAST_R)
+				_burst(p, Art.C_GOLD, 22, 760, 3)
 				shake = maxf(shake, 14.0)
 				_stop(0.07)
 				_sound("blast")
 			"nova":
-				_ring(p, 200, Art.RED)
+				_ring(p, 200)
 				_sound("blast")
 			"coin":
 				_sound("coin")
 			"heal":
-				_pop("+1", p + Vector2(0, -90), Art.RED, 48)
-				_ring(p + Vector2(0, -24), 90, Art.RED)
+				_pop("補一條命！", p + Vector2(0, -110), Art.C_GOLD)
+				_burst(p + Vector2(0, -24), Art.C_ITEM, 14, 420)
 				_sound("heal")
 			"more_ammo":
-				_pop("彈藥 +1", p + Vector2(0, 90), Art.GOLD, 36)
+				_pop("彈藥 +1", p + Vector2(0, 90), Art.C_GOLD)
 				_sound("heal")
 			"pay":
 				pay_t = 0.0
 				pay_n = e.n
 				pay_c = e.coins
 				if e.n >= int(cfg.tiers_combo[0]):
-					_ring(p, 60 + minf(e.n, 30) * 6.0, Art.GOLD)
+					_ring(p, 60 + minf(e.n, 30) * 6.0)
 					shake = maxf(shake, 5.0 + minf(e.n, 20) * 0.5)
 					_stop(0.05)
 				for i in mini(e.coins, 24):
-					_bit(p + Vector2(0, -20), Vector2(randf_range(-420, 420), randf_range(-760, -200)), Art.GOLD, 10, 0.7)
+					_bit(p + Vector2(0, -20), Vector2(randf_range(-420, 420), randf_range(-760, -200)), Art.C_GEM, 2, 0.7)
 				_sound("pay", e.n)
 			"hurt":
 				shake = 22.0
-				flash = 1.0
-				_burst(p + Vector2(0, -24), Art.RED, 22, 640)
-				_pop("-1", p + Vector2(0, -80), Art.RED, 72)
+				heart_t = 1.2
+				_burst(p + Vector2(0, -24), Art.C_HURT, 22, 640)
+				if rules.hp > 0:
+					_pop("還有 %d 條命" % rules.hp if rules.hp > 1 else "最後一條命！", p + Vector2(0, -110), Art.C_TEXT)
 				_stop(0.16)
 				_sound("hurt")
 			"altar":
@@ -376,6 +452,8 @@ func _effects() -> void:
 				_sound("altar")
 			"dead":
 				best = maxi(best, rules.floor_n())
+				dead_y = 0.0
+				dead_vy = -400.0
 				steer.clear()
 				firing.clear()
 				_stop(0.35)
@@ -387,20 +465,19 @@ func _effects() -> void:
 
 func _killed(e: Dictionary, p: Vector2) -> void:
 	var red: bool = e.kind in Rules.RED
-	var c: Color = Art.RED if red else (Art.STEEL if e.kind == F.SHELL else Art.CYAN)
+	var c: Color = Art.C_HURT if red else (Art.C_DIM if e.kind == F.SHELL else Art.C_MOB)
 	combo_pop = 1.0
 	jolt = 1.0
 	_burst(p, c, 12, 620)
-	_burst(p, Art.WHITE, 5, 420)
-	falls.append({"p": p, "v": Vector2(randf_range(-240, 240), 520.0 if e.how != "blast" else -200.0), "t": 0.0, "kind": e.kind, "a": randf_range(-14, 14)})
+	_burst(p, Art.C_TEXT, 5, 420)
+	falls.append({"p": p, "v": Vector2(randf_range(-240, 240), 520.0 if e.how != "blast" else -200.0), "t": 0.0, "kind": e.kind})
 	if e.how == "stomp":
 		squash = -1.0
-		_ring(p + Vector2(0, -14), 84, Art.WHITE)
+		_ring(p + Vector2(0, -14), 84)
 		shake = maxf(shake, 9.0)
 		_stop(0.065)
 		_sound("stomp", e.combo)
 	else:
-		_ring(p, 50, c)
 		shake = maxf(shake, 6.0)
 		_stop(0.035)
 		_sound("kill", e.combo)
@@ -411,38 +488,39 @@ func _sound(id: String, n := 0) -> void:
 		js.play(id, n)
 
 
-func _bit(p: Vector2, v: Vector2, c: Color, r: float, life: float) -> void:
-	r *= 1.35
+## 碎屑：n 是幾個像素格大。不透明，時間到直接消失
+func _bit(p: Vector2, v: Vector2, c: Color, n: int, life: float) -> void:
 	if bits.size() < 260:
-		bits.append({"p": p, "v": v, "c": c, "r": r, "t": 0.0, "life": life * randf_range(0.7, 1.1)})
+		bits.append({"p": p, "v": v, "c": c, "r": n * PX, "t": 0.0, "life": life * randf_range(0.7, 1.1)})
 
 
-func _burst(p: Vector2, c: Color, n: int, v: float) -> void:
+func _burst(p: Vector2, c: Color, n: int, v: float, size := 2) -> void:
 	for i in n:
-		_bit(p, Vector2.from_angle(randf() * TAU) * v * randf_range(0.35, 1.0), c, randf_range(6, 14), 0.42)
+		_bit(p, Vector2.from_angle(randf() * TAU) * v * randf_range(0.35, 1.0), c, size - i % 2 if size > 1 else 1, 0.42)
 
 
 func _dust(p: Vector2, n: int) -> void:
 	for i in n:
-		_bit(p, Vector2(randf_range(-280, 280), randf_range(-130, -20)), Art.STONE_TOP, randf_range(5, 10), 0.35)
+		_bit(p, Vector2(randf_range(-280, 280), randf_range(-130, -20)), Art.C_DIM, 1 + i % 2, 0.35)
 
 
-func _ring(p: Vector2, r: float, c: Color) -> void:
-	rings.append({"p": p, "r": r, "c": c, "t": 0.0})
+func _ring(p: Vector2, r: float) -> void:
+	rings.append({"p": p, "r": r, "t": 0.0})
 
 
-func _pop(s: String, p: Vector2, c: Color, size: int) -> void:
-	pops.append({"s": s, "p": p, "c": c, "size": size, "t": 0.0})
+func _pop(s: String, p: Vector2, c: Color) -> void:
+	pops.append({"s": s, "p": p, "c": c, "t": 0.0})
 
 
 func _decay(delta: float) -> void:
 	shake = maxf(0.0, shake - (shake * 9.0 + 6.0) * delta)
 	kick = move_toward(kick, 0.0, 90.0 * delta)
-	flash = maxf(0.0, flash - delta * 4.0)
 	muzzle = maxf(0.0, muzzle - delta * 16.0)
 	empty_t = maxf(0.0, empty_t - delta * 4.0)
 	combo_pop = maxf(0.0, combo_pop - delta * 6.0)
 	jolt = maxf(0.0, jolt - delta * 5.0)
+	heart_t = maxf(0.0, heart_t - delta)
+	banner_t = maxf(0.0, banner_t - delta)
 	pay_t += delta
 
 
@@ -485,408 +563,170 @@ func _near() -> float:
 # ---------- 畫 ----------
 
 func _at(p: Vector2) -> Vector2:
-	return Vector2(WALL + p.x, p.y - rules.cam)
+	return Vector2(WALL + p.x, top + p.y - rules.cam)
 
 
-var _left := 0.0
-var _off := Vector2.ZERO
+func _at_px(p: Vector2) -> Vector2:
+	return _at(p).snapped(Vector2(PX, PX))
 
 
-## 井的座標轉換：縮放、置中、震動
-func _well() -> void:
-	draw_set_transform(Vector2(_left, STRIP) + _off, 0.0, Vector2(z, z))
+## 井裡最低看到哪裡（世界座標）
+func _low() -> float:
+	return rules.cam + H - band - top
 
 
 func _draw() -> void:
-	_left = (W - W * z) / 2.0
-	_off = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * shake + Vector2(0, -kick)
-	draw_rect(Rect2(0, 0, W, H), Art.INK)
-	_well()
-	_draw_well()
+	_draw_far()
 	_draw_tiles()
-	for c in rules.coins:
-		if c.y > rules.cam - 40.0 and c.y < rules.cam + _tall():
-			Art.coin(self, _at(Vector2(c.x, c.y)), t + c.x * 0.01, 1.0 if c.still else 0.8)
-	_draw_foes()
-	_draw_shots()
+	var bare := not started and band <= 0.0      # 電腦的標題中間要畫按鍵，跟原版一樣只留公主腳下那塊
+	for i in 0 if bare else rules.coins.size():
+		var c: Rules.Coin = rules.coins[i]
+		if c.y > rules.cam - top - 40.0 and c.y < _low() + 40.0:
+			Art.gem(self, _at(Vector2(c.x, c.y)), t, int(c.x / 7.0))
+	if not bare:
+		_draw_foes()
+	for s in rules.shots:
+		Art.shot(self, _at(Vector2(s.x, s.y)), Vector2(s.vx, s.vy).normalized(), s.big, t)
 	for q in rings:
-		var k: float = q.t / 0.26
-		draw_arc(_at(q.p), q.r * (0.35 + 0.65 * (1.0 - pow(1.0 - k, 3))), 0, TAU, 28, Color(q.c, 1.0 - k * k), 14.0 * (1.0 - k) + 2.0)
+		Art.ring(self, _at(q.p), q.r, q.t / 0.26)
 	if rules.phase != Rules.Phase.DEAD:
 		_draw_hero()
+	elif dead_t < AGAIN_AFTER:      # 原版的死法：嚇一跳往上彈再掉下去
+		Art.sprite(self, Art.HERO.dying[0], _at(Vector2(rules.x, rules.feet + dead_y)), rules.face < 0)
 	for b in bits:
-		var k: float = 1.0 - b.t / b.life
-		draw_rect(Rect2(_at(b.p) - Vector2.ONE * b.r * k / 2.0, Vector2.ONE * b.r * k), b.c)
+		draw_rect(Rect2((_at(b.p) - Vector2.ONE * b.r / 2.0).snapped(Vector2(PX, PX)), Vector2.ONE * b.r), b.c)
 	_draw_ceiling()
 	for q in pops:
-		var up := 60.0 * (1.0 - pow(1.0 - q.t / 0.8, 3))
-		_text(q.s, _at(q.p) - Vector2(0, up), q.size, q.c)
-	if flash > 0.0:
-		draw_rect(Rect2(0, -60, W, _tall() + 120), Color(Art.RED, flash * 0.4))
-	draw_set_transform(Vector2.ZERO)
-	if _left > 0.5:             # 縮小的時候兩邊補黑
-		draw_rect(Rect2(0, STRIP, _left, H), Art.INK)
-		draw_rect(Rect2(W - _left, STRIP, _left, H), Art.INK)
-	_draw_pay()
-	_draw_strip()
-	if band > 0.0:
-		_draw_buttons()
-	if not started:
-		_draw_start()
-	if rules.phase == Rules.Phase.ALTAR:
-		_draw_altar()
-	elif rules.phase == Rules.Phase.DEAD:
-		_draw_dead()
+		_outlined(q.s, _at(q.p) - Vector2(0, 90.0 * q.t), q.c)
 
 
-## 井裡看得到多高（世界座標）
-func _tall() -> float:
-	return (H - STRIP - band) / z
+## 直接疊在畫面上的字，描一圈底色，跟原版一樣
+func _outlined(s: String, at: Vector2, c: Color, px := 36) -> void:
+	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	var p := Vector2(Art.snap(clampf(at.x, TILE + w / 2.0, W - TILE - w / 2.0) - w / 2.0), Art.snap(at.y))
+	draw_string_outline(font, p, s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 12, Art.C_BG)
+	draw_string(font, p, s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, c)
 
 
-func _text(s: String, at: Vector2, size: int, c: Color, align := 0, outline := true) -> void:
-	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	var p := Vector2(roundf(at.x - (w / 2.0 if align == 0 else (w if align > 0 else 0.0))), roundf(at.y))
-	if outline:
-		draw_string_outline(font, p, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, maxi(6, size / 4), Color(Art.INK, c.a))
-	draw_string(font, p, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, c)
-
-
-func _draw_well() -> void:
-	var base: Color = Art.WELL[rules.relics.size() % Art.WELL.size()]
-	var tall := _tall()
-	draw_rect(Rect2(0, -40, W, tall + 80), base)
-	# 井壁的磚縫，移動得比前景慢一點，掉多快看得出來
-	var far := rules.cam * 0.6
-	var line := base.lightened(0.07)
-	var r0 := int(floorf(far / 72.0)) - 1
-	for i in int(tall / 72.0) + 3:
-		var y := (r0 + i) * 72.0 - far
-		draw_rect(Rect2(WALL, y, W - WALL * 2, 4), line)
-		for k in 5:
-			draw_rect(Rect2(WALL + k * 148.0 + (74.0 if (r0 + i) % 2 != 0 else 0.0), y, 4, 72), line)
-	var px := float(cfg.floor_px)
-	var a := maxi(1, int((rules.cam - Rules.START_Y) / px))
-	for f in range(a, a + int(tall / px) + 2):
-		var y := Rules.START_Y + f * px - rules.cam
-		_text(str(f), Vector2(W - WALL - 14, y + 12), 36, base.lightened(0.22), 1, false)
-	if best > 3 and runs > 1:
-		var y := Rules.START_Y + best * px - rules.cam
-		if y > -40 and y < tall + 40:
-			for i in 17:
-				draw_rect(Rect2(WALL + i * 40.0, y, 22, 5), Art.GOLD)
-			_text("最深", Vector2(WALL + 14, y - 10), 24, Art.GOLD, -1)
-	# 全速下墜的線
+## 平台後面的東西：全速下墜的線、最深紀錄線
+func _draw_far() -> void:
 	var fast := clampf((rules.vy - 9.0) / 4.5, 0.0, 1.0)
 	if fast > 0.0 and rules.phase == Rules.Phase.PLAY:
-		for i in 9:
-			var x := WALL + fmod(i * 173.0 + 40.0, W - WALL * 2)
-			var y := tall - fposmod(t * 1900.0 + i * 337.0, tall + 260.0) + 60.0
-			draw_rect(Rect2(x, y, 3, 170), Color(1, 1, 1, 0.10 * fast))
+		for i in int(9 * fast):
+			var x := Art.snap(WALL + fmod(i * 173.0 + 40.0, W - WALL * 2))
+			var y := Art.snap(H - fposmod(t * 1900.0 + i * 337.0, H + 260.0))
+			draw_rect(Rect2(x, y, PX, 150), Art.C_OFF)
+	if old_best > 3 and runs > 1:
+		var y := _at_px(Vector2(0, Rules.START_Y + old_best * float(cfg.floor_px))).y
+		if y > -40.0 and y < H + 40.0:
+			for i in 28:
+				draw_rect(Rect2(WALL + i * TILE, y, 12, PX * 2), Art.C_GOLD)
+			_outlined("最高紀錄", Vector2(0, y - 12.0), Art.C_GOLD)
 
 
 func _draw_tiles() -> void:
-	var a := int(rules.cam / Rules.CELL) - 1
-	for r in range(a, a + int(_tall() / Rules.CELL) + 3):
+	var a := int(floorf((rules.cam - top) / Rules.CELL)) - 1
+	var b := int(_low() / Rules.CELL) + 1
+	for r in range(a, b + 1):
 		if not rules.rows.has(r):
 			continue
 		var row: Array = rules.rows[r]
+		if row[0] == T.ALTAR:
+			_draw_shrine(r)
 		for c in row.size():
 			var k: int = row[c]
 			if k != T.NONE:
-				Art.tile(self, k, _at(Vector2(c * Rules.CELL, r * Rules.CELL)), t, c == 0 or row[c - 1] != k, c == 13 or row[c + 1] != k, rules.weak.has(r * 100 + c))
-	for x in [0.0, W - WALL]:
-		draw_rect(Rect2(x, -60, WALL, _tall() + 120), Art.STONE_DARK)
-		draw_rect(Rect2(x + (WALL - 5 if x == 0.0 else 0.0), -60, 5, _tall() + 120), Art.STONE)
+				Art.tile(self, theme_idx, k, _at_px(Vector2(c * Rules.CELL, r * Rules.CELL)), t, c == 0 or row[c - 1] != k, c == 13 or row[c + 1] != k, r * 5 + c, rules.weak.has(r * 100 + c))
+	# 兩側的牆；畫面比較寬的時候外面補滿磚
+	var r0 := int(floorf((rules.cam - top) / TILE)) - 2
+	var out := ceili(side / TILE) + 2 if side > 0.0 else 0
+	for r in range(r0, r0 + int((H - band) / TILE) + 6):
+		var y := _at_px(Vector2(0, r * TILE)).y
+		var v := posmod(r, 2)
+		Art.atlas(self, theme_idx, Vector2i(12, v), Vector2(0, y))
+		Art.atlas(self, theme_idx, Vector2i(13, v), Vector2(W - TILE, y))
+		for i in out:
+			Art.atlas(self, theme_idx, Vector2i(14, 0), Vector2(-TILE * (i + 1), y))
+			Art.atlas(self, theme_idx, Vector2i(14, 0), Vector2(W + TILE * i, y))
+
+
+## 祭壇後面的牆：原版圖集裡的旗幟和火把
+func _draw_shrine(r: int) -> void:
+	var foot := _at_px(Vector2(0, r * Rules.CELL)).y
+	for c in [3, 8, 20, 25]:
+		for i in 6:
+			Art.atlas(self, theme_idx, Vector2i(i % 2, 8 + i / 2), Vector2((c + i % 2) * TILE, foot + TILE * (i / 2 - 7)))
+	for c in [6, 23]:
+		for j in 3:
+			Art.atlas(self, theme_idx, Vector2i(13 + int(t / 0.16) % 3, 8 + j), Vector2(c * TILE, foot + TILE * (j - 5)))
 
 
 func _draw_foes() -> void:
-	var tall := _tall()
-	for f in rules.foes:
-		var y: float = f.y - rules.cam
-		if y < -60.0 or y > tall + 60.0:
+	for f: Rules.Foe in rules.foes:
+		if f.y < rules.cam - top - 60.0 or f.y > _low() + 60.0:
 			continue
-		var look: Vector2 = Vector2(rules.x - f.x, rules.feet - f.y).normalized()
-		Art.foe(self, f, _at(Vector2(f.x, f.y)), t, rules.tick - f.hit_t < 4, tex, look)
+		var look := Vector2(rules.x - f.x, rules.feet - f.y).normalized()
+		Art.foe(self, f.kind, _at(Vector2(f.x, f.y)), t + f.ox * 0.01, f.dir, rules.tick - f.hit_t < 4, look)
 	for q in falls:
-		if not q.kind in [F.JELLY, F.SLIME, F.BAT]:
-			continue
-		var im: Texture2D = tex.bat[1] if q.kind == F.BAT else tex.slime[0]
-		var k: float = 4.0 * (1.0 - q.t / 0.7) * z
-		draw_set_transform(Vector2(_left, STRIP) + _off + _at(q.p) * z, q.a * q.t, Vector2(k, k))
-		draw_texture(im, -im.get_size() / 2.0, Color(5, 5, 5) if q.t < 0.05 else Color.WHITE)
-	_well()
+		Art.sprite(self, Art.white(Art.DEAD[q.kind]) if q.t < 0.05 else Art.DEAD[q.kind], _at(q.p) + Vector2(0, 18))
 
 
-func _draw_shots() -> void:
-	for s in rules.shots:
-		var p := _at(Vector2(s.x, s.y))
-		var v := Vector2(s.vx, s.vy).normalized()
-		var c: Color = _glow(s.big)
-		var w: float = 13.0 + s.big * 5.0
-		draw_line(p - v * (54.0 + s.big * 12.0), p + v * 14.0, Color(c, 0.4), w + 10.0)
-		draw_line(p - v * 32.0, p + v * 14.0, c, w)
-		draw_line(p - v * 16.0, p + v * 12.0, Art.WHITE, w * 0.55)
-
-
-## 連擊等級的顏色，最高級會一直變色
-func _glow(tr: int) -> Color:
-	return Art.SHOT[tr] if tr < 3 else Color.from_hsv(fmod(t * 2.0, 1.0), 0.45, 1.0)
+func _hero_name() -> String:
+	if rules.safe > int(cfg.safe_ticks) - 14:
+		return "dying"
+	if not rules.grounded:
+		return "bounce" if rules.vy < -3.0 else "fall"
+	if absf(rules.vx) > 0.8:
+		return "run"
+	return "land" if squash > 0.35 else "idle"
 
 
 func _draw_hero() -> void:
-	var name := "idle"
-	var f := int(t * 3.0)
-	if rules.safe > int(cfg.safe_ticks) - 14:
-		name = "dying"
-		f = 0
-	elif not rules.grounded:
-		name = "bounce" if rules.vy < -3.0 else "fall"
-		f = int(t * 14.0)
-	elif absf(rules.vx) > 0.8:
-		name = "run"
-		f = int(t * 14.0)
+	var name := _hero_name()
+	var f := 0 if name == "dying" else int(t * float(Art.HERO_FPS[name]))
+	var tex: Texture2D = Art.HERO[name][f % Art.HERO[name].size()]
 	var p := _at(Vector2(rules.x, rules.feet))
-	if rules.vy > 10.0 and not rules.grounded:       # 全速時拖出殘影
-		for i in range(trail.size() - 1, 1, -2):
-			_sprite(HERO[name], f, _at(trail[i]), Vector2(4, 4.3), Color(1, 0.5, 0.8, 0.22))
-	var s := Vector2(4, 4)
-	if squash > 0.0:
-		s *= Vector2(1.0 + squash * 0.4, 1.0 - squash * 0.38)
-	elif squash < 0.0:
-		s *= Vector2(1.0 + squash * 0.22, 1.0 - squash * 0.28)
-	elif not rules.grounded:
-		s.y *= 1.0 + clampf(rules.vy, 0.0, 14.0) * 0.009
-	var blink := rules.safe > 0 and int(t * 20.0) % 2 == 0
+	var flip := rules.face < 0
 	var tr := rules.tier()
-	var c := _glow(tr)
-	if tr > 0:                  # 連擊越高，身上的光越大
-		draw_circle(p + Vector2(0, -34), 50.0 + tr * 7.0 + sin(t * 18.0) * 4.0, Color(c, 0.22))
-	if not rules.grounded:
-		Art.parasol(self, p + Vector2(0, 4), open, rules.ammo <= 0, c)
-	else:                       # 站著的時候收起來拿在手上
-		Art.parasol(self, p + Vector2(rules.face * 32, -30), 0.0, false, c)
-	_sprite(HERO[name], f, p, s, Color(1, 1, 1, 0.35) if blink else Color.WHITE)
-	if muzzle > 0.0:
-		var m := p + Vector2(0, 36)
-		draw_circle(m, 26.0 * muzzle + 6.0, Color(c, 0.6))
-		draw_circle(m, 14.0 * muzzle + 4.0, Art.WHITE)
-		for a in [-0.7, 0.7]:
-			draw_line(m, m + Vector2(sin(a), cos(a)) * 52.0 * muzzle, c, 7.0)
-	_draw_ammo(p)
-	if rules.combo >= 2:
-		var size: int = [36, 48, 60, 72][tr] + int(combo_pop * 24.0)
-		_text(str(rules.combo), p + Vector2(0, -114 - tr * 2), size, Art.WHITE if tr == 0 else c)
-	if rules.graze > 0:
-		draw_rect(Rect2(p + Vector2(-40, 8), Vector2(80.0 * rules.graze / float(cfg.graze_ticks), 8)), Art.PINK)
-
-
-func _sprite(set_: Array, f: int, p: Vector2, s: Vector2, c: Color) -> void:
-	draw_set_transform(Vector2(_left, STRIP) + _off + p * z, 0.0, Vector2(s.x * rules.face, s.y) * z)
-	draw_texture(set_[f % set_.size()], Vector2(-12, -20), c)
-	_well()
-
-
-## 彈藥就在公主頭上，眼睛不用離開她
-func _draw_ammo(p: Vector2) -> void:
-	var n := rules.max_ammo
-	var w := minf(12.0, 120.0 / n)
-	var x := p.x - n * w / 2.0 + sin(t * 70.0) * 5.0 * empty_t
-	draw_rect(Rect2(x - 4, p.y - 106, n * w + 6, 20), Art.INK)
-	for i in n:
-		var c: Color = Art.SHOT[1] if i < rules.ammo else Art.DIM
-		if rules.ammo == 0:
-			c = Art.RED if int(t * 10.0) % 2 == 0 else Art.RED_DARK
-		elif rules.ammo <= 2 and i < rules.ammo:
-			c = Art.RED
-		draw_rect(Rect2(x + i * w, p.y - 103, w - 3, 14), c)
-
-
-func _draw_ceiling() -> void:
-	var y := rules.ceil_y - rules.cam - jolt * 8.0
-	var fear := clampf(1.0 - _near() / 230.0, 0.0, 1.0) if started and rules.phase != Rules.Phase.ALTAR else 0.0
-	y += sin(t * 50.0) * fear * 4.0
-	if fear > 0.0:
-		for i in 5:
-			draw_rect(Rect2(WALL, y + i * 34.0, W - WALL * 2, 34), Color(Art.RED, fear * 0.32 * (1.0 - i / 5.0)))
-	if y < -60.0:
-		return
-	draw_rect(Rect2(0, -80, W, y + 88), Art.STEEL_DARK)
-	draw_rect(Rect2(0, y + 2, W, 6), Art.STEEL)
-	var c: Color = Art.STEEL.lerp(Art.RED, maxf(fear, 0.25))
-	for i in 21:
-		var x := WALL + i * 32.0
-		draw_colored_polygon([Vector2(x, y + 7), Vector2(x + 32, y + 7), Vector2(x + 16, y + 7 + Rules.TEETH)], c)
-
-
-## 連擊結帳：落地時大大跳一下
-func _draw_pay() -> void:
-	if pay_t > 0.95 or rules.phase == Rules.Phase.DEAD:
-		return
-	var big := pay_n >= int(cfg.tiers_combo[0])
-	var k := minf(pay_t / 0.12, 1.0)
-	var fade := clampf((0.95 - pay_t) / 0.25, 0.0, 1.0)
-	var y := STRIP + 180.0
-	if big:
-		_text("%d 連擊" % pay_n, Vector2(W / 2.0, y), int(lerpf(110, 72, k)), Color(Art.WHITE, fade))
-	_text("+%d" % pay_c, Vector2(W / 2.0, y + (58.0 if big else 0.0)), 48, Color(Art.GOLD, fade))
-
-
-func _draw_strip() -> void:
-	draw_rect(Rect2(0, 0, W, STRIP), Art.INK)
-	var last := rules.hp == 1 and rules.phase == Rules.Phase.PLAY
-	for i in rules.max_hp:
-		var s := 6.0 + (1.0 if last and i == 0 and int(t * 6.0) % 2 == 0 else 0.0)
-		Art.heart(self, Vector2(48 + i * 50, 44), s, i < rules.hp)
-	for i in rules.relics.size():
-		Art.icon(self, rules.relics[i], Vector2(262 + i * 42, 44), 17.0, t)
-	_text(str(rules.floor_n()), Vector2(W - 58, 62), 48, Art.WHITE, 1)
-	_text("層", Vector2(W - 24, 60), 24, Art.TEXT, 1)
-	# 金幣條：滿了補 1 格血，血滿就多 1 發彈藥
-	var k := float(rules.purse) / rules.price
-	draw_rect(Rect2(0, STRIP - 16, W, 16), Art.PANEL)
-	draw_rect(Rect2(0, STRIP - 16, (W - 40) * k, 16), Art.GOLD)
-	if rules.hp < rules.max_hp:
-		Art.heart(self, Vector2(W - 20, STRIP - 9), 4.0, true)
+	if tr > 0:                  # 連擊越高殘影越長，跟原版發光一樣
+		for i in range(mini(trail.size() - 1, 2 + tr * 2), 1, -2):
+			Art.sprite(self, tex, _at(trail[i]), flip, [Art.C_GOLD, Art.C_GOLD, Art.C_MOB, Art.C_HURT][mini(i / 2 - 1, 3)])
+	var gun: Array = Art.PARASOL_OFF if rules.ammo <= 0 and not rules.grounded else Art.PARASOL
+	if rules.grounded:          # 站著的時候收起來拿在手上
+		Art.sprite(self, gun[0], p + Vector2(rules.face * 27, 0))
 	else:
-		for i in 3:
-			draw_rect(Rect2(W - 32 + i * 9, STRIP - 17, 6, 16), Art.SHOT[1])
-
-
-func _draw_buttons() -> void:
-	var y := H - band
-	draw_rect(Rect2(0, y, W, band), Art.INK)
-	draw_rect(Rect2(0, y, W, 4), Art.STONE_DARK)
-	var d := _dir()
-	var hint := not started
-	for side in [-1, 1]:
-		var r := Rect2(12 if side < 0 else _mid() + 6, y + 16, _mid() - 18, band - 32)
-		var on: bool = d == side
-		draw_rect(r, Art.STONE_DARK if on else Art.PANEL)
-		var c := r.get_center() + Vector2(side * (6.0 if on else 0.0), 0)
-		draw_colored_polygon([c + Vector2(side * 34, 0), c + Vector2(-side * 22, -38), c + Vector2(-side * 22, 38)], Art.WHITE if on or hint else Art.STONE)
-	var b := Rect2(W * FIRE_X + 6, y + 16, W * (1.0 - FIRE_X) - 18, band - 32)
-	var press := rules.held and rules.phase == Rules.Phase.PLAY
-	draw_rect(b, Art.PINK_DARK if press else Art.PANEL)
-	_big_parasol(b.get_center() + Vector2(0, -18 + (6 if press else 0)), press)
-	var n := rules.max_ammo
-	var w := (b.size.x - 40.0) / n
-	for i in n:
-		draw_rect(Rect2(b.position.x + 20 + i * w, b.end.y - 34, w - 5, 20), Art.SHOT[1] if i < rules.ammo else Art.DIM)
-	if hint:
-		var k := fmod(t * 1.2, 1.0)
-		draw_rect(b.grow(-4.0 + k * 10.0), Color(Art.GOLD, 1.0 - k), false, 8.0)
-
-
-func _big_parasol(m: Vector2, press: bool) -> void:
-	var o := 1.0 if press else 0.55
-	draw_line(m + Vector2(0, -52), m + Vector2(0, 30), Art.WHITE, 6.0)
-	draw_colored_polygon([m + Vector2(-70 * o, -14), m + Vector2(70 * o, -14), m + Vector2(0, 34)], Art.PINK)
-	draw_rect(Rect2(m + Vector2(-72 * o, -20), Vector2(144 * o, 8)), Art.WHITE)
-	if press or not started and fmod(t, 0.8) < 0.4:
-		draw_line(m + Vector2(0, 40), m + Vector2(0, 62), Art.SHOT[1], 12.0)
-
-
-## 還沒開始：電腦畫出按鍵，手機就讓下面的按鈕自己亮
-func _draw_start() -> void:
-	_text("公主下樓梯", Vector2(W / 2.0, STRIP + 170), 72, Art.WHITE)
-	if band > 0.0:
+		Art.sprite(self, gun[2 if open > 0.45 else (1 if open > 0.05 else 0)], p + Vector2(0, 33), flip)
+	# 受傷後一閃一閃
+	if rules.safe <= 0 or name == "dying" or (rules.tick / 4) % 2 == 0:
+		Art.sprite(self, tex, p, flip, Art.C_GOLD if tr > 0 and rules.tick / 3 % 2 == 0 else Color.WHITE)
+	if muzzle > 0.0:
+		Art.sprite(self, Art.FLASH[0 if muzzle > 0.5 else 1], p + Vector2(0, 54))
+	if not started:
 		return
-	var y := STRIP + _tall() * z * 0.66
-	for side in [-1, 1]:
-		var c := Vector2(190 + side * 58, y)
-		_cap(Rect2(c - Vector2(48, 44), Vector2(96, 88)), (fmod(t, 1.6) < 0.8) == (side < 0))
-		draw_colored_polygon([c + Vector2(side * 22, 0), c + Vector2(-side * 14, -24), c + Vector2(-side * 14, 24)], Art.WHITE)
-	_cap(Rect2(350, y - 44, 300, 88), fmod(t, 0.8) < 0.4)
-	_text("空白鍵", Vector2(500, y + 14), 36, Art.WHITE, 0, false)
+	# 彈藥就在公主頭上，眼睛不用離開她
+	var x := sin(t * 70.0) * 5.0 * empty_t
+	var low := rules.ammo <= 2
+	var off := rules.ammo == 0 and int(t * 10.0) % 2 == 0
+	Art.pips(self, p + Vector2(x, -84), rules.max_ammo, rules.max_ammo if off else rules.ammo, 9.0 if rules.max_ammo <= 10 else 6.0, 12, Art.C_HURT if off else (Art.C_MOB if low else Art.C_GOLD))
+	if rules.combo >= 2:
+		_outlined(str(rules.combo), p + Vector2(0, -96.0 - Art.snap(combo_pop * 9.0)), Art.C_TEXT if tr == 0 else Art.C_GOLD, 36 if tr < 2 else 72)
+	if rules.graze > 0:
+		draw_rect(Rect2((p + Vector2(-36, 9)).snapped(Vector2(PX, PX)), Vector2(72, 6)), Art.C_OFF)
+		draw_rect(Rect2((p + Vector2(-36, 9)).snapped(Vector2(PX, PX)), Vector2(Art.snap(72.0 * rules.graze / float(cfg.graze_ticks)), 6)), Art.C_GEM)
 
 
-func _cap(r: Rect2, on: bool) -> void:
-	draw_rect(r.grow(5), Art.GOLD if on else Art.STONE_DARK)
-	draw_rect(r, Art.PANEL)
-
-
-# ---------- 祭壇 ----------
-
-func _card(i: int) -> Rect2:
-	var gap := 20.0
-	var w := (W - gap * 4) / 3.0
-	return Rect2(gap + i * (w + gap), clampf(H * 0.36, STRIP + 60, H - band - 370), w, 340)
-
-
-func _draw_altar() -> void:
-	var k := clampf(altar_t / 0.2, 0.0, 1.0)
-	draw_rect(Rect2(0, STRIP, W, H - STRIP), Color(Art.INK, 0.66 * k))
-	for i in rules.cards.size():
-		var r := _card(i)
-		r.position.y += (1.0 - k) * 80.0 + sin(t * 3.0 + i) * 4.0
-		var on := picked == i or (picked < 0 and band <= 0.0 and i == cursor)
-		if picked == i:
-			r = r.grow(14.0 * (1.0 - picked_t / 0.28))
-		elif picked >= 0:
-			r.position.y += picked_t * 900.0
-		draw_rect(r.grow(8), Art.WHITE if on else Art.GOLD)
-		draw_rect(r, Art.PANEL)
-		draw_rect(Rect2(r.position + Vector2(10, 10), Vector2(r.size.x - 20, 160)), Art.INK)
-		Art.icon(self, rules.cards[i], r.position + Vector2(r.size.x / 2.0, 90), 48.0, t)
-		_text(Art.NAMES[rules.cards[i]], r.position + Vector2(r.size.x / 2.0, 222), 36, Art.WHITE, 0, false)
-		var lines: Array = Art.LINES[rules.cards[i]]
-		for n in lines.size():
-			_text(lines[n], r.position + Vector2(r.size.x / 2.0, 266 + n * 36), 24, Art.TEXT, 0, false)
-
-
-# ---------- 死掉 ----------
-
-const WHY := {
-	Cause.CEIL: ["被天花板追上", "打怪會把天花板頂回去"],
-	Cause.BALL: ["撞上刺球", "紅色不能踩，要用射的"],
-	Cause.GHOST: ["被紅眼抓到", "紅色不能踩，要用射的"],
-	Cause.SPIKE: ["踩到尖刺", "紅色尖刺射兩下就碎"],
-	Cause.BUMP: ["側面撞到怪", "要從上面踩，或先射掉"],
-}
-
-
-func _draw_dead() -> void:
-	var k := minf(dead_t * 5.0, 1.0)
-	draw_rect(Rect2(0, STRIP, W, H - STRIP), Color(Art.INK, 0.82 * k))
-	var last: Dictionary = rules.hits[-1]
-	var p := _at(Vector2(rules.x, rules.feet)) * z + Vector2(_left, STRIP)
-	p = Vector2(clampf(p.x, 90, W - 90), clampf(p.y, STRIP + 120, H * 0.36))
-	draw_circle(p + Vector2(0, -24), 74.0 + sin(t * 6.0) * 4.0, Color(Art.RED, 0.35))
-	draw_set_transform(p, 0.0, Vector2(4.0 * rules.face, 4.0))
-	draw_texture(HERO.dying[mini(int(dead_t * 5.0), 2)], Vector2(-12, -20))
-	draw_set_transform(Vector2.ZERO)
-	if dead_t < 0.18:           # 先看清楚是被什麼打到
-		return
-	var y := p.y + 110.0
-	_text(WHY[last.cause][0], Vector2(W / 2.0, y), 72, Art.RED)
-	_text(WHY[last.cause][1], Vector2(W / 2.0, y + 52), 36, Art.WHITE)
-	# 每一格血是怎麼沒的
-	var list := rules.hits.slice(-6)
-	for i in list.size():
-		var c := Vector2(W / 2.0 + (i - (list.size() - 1) / 2.0) * 104.0, y + 134)
-		draw_rect(Rect2(c - Vector2(46, 46), Vector2(92, 92)), Art.RED_DARK if i == list.size() - 1 else Art.PANEL)
-		_draw_cause(list[i], c)
-	_text("%d 層" % rules.floor_n(), Vector2(W / 2.0, y + 262), 72, Art.GOLD if rules.floor_n() >= best else Art.WHITE)
-	_text("最深 %d　最高連擊 %d　打倒 %d" % [best, rules.best_combo, rules.kills], Vector2(W / 2.0, y + 312), 24, Art.TEXT)
-	if dead_t > AGAIN_AFTER:
-		var r := Rect2(W / 2.0 - 170, y + 346, 340, 92)
-		_cap(r, fmod(t, 0.7) < 0.35)
-		_text("再來一次", r.get_center() + Vector2(0, 14), 36, Art.WHITE, 0, false)
-
-
-func _draw_cause(h: Dictionary, c: Vector2) -> void:
-	match h.cause:
-		Cause.CEIL:
-			draw_rect(Rect2(c + Vector2(-34, -30), Vector2(68, 14)), Art.STEEL_DARK)
-			for i in 3:
-				draw_colored_polygon([c + Vector2(-34 + i * 23, -16), c + Vector2(-12 + i * 23, -16), c + Vector2(-23 + i * 23, 18)], Art.STEEL)
-		Cause.SPIKE:
-			Art.tile(self, T.SPIKE, c + Vector2(-24, -16), t, true, true, false)
-		_:
-			var f := Rules.Foe.new()
-			f.kind = h.kind
-			Art.foe(self, f, c, t, false, tex, Vector2.ZERO)
+## 天花板：原版的磚帶和尖刺，上面補滿磚。快被刺到時尖刺會抖、會閃
+func _draw_ceiling() -> void:
+	var y := rules.ceil_y - jolt * 8.0
+	var fear := clampf(1.0 - _near() / 230.0, 0.0, 1.0) if started and rules.phase == Rules.Phase.PLAY else 0.0
+	var cy := Art.snap(top + y - rules.cam + TEETH_LOW + sin(t * 50.0) * fear * 5.0)
+	cy = maxf(cy, REST_Y if rules.relics.is_empty() else REST_Y + 36.0)       # 退到最上面就停在那裡，跟原版一樣畫面頂永遠有一條天花板，血和樓層疊在磚上才看得清楚
+	var c0 := -ceili(side / TILE) - 2
+	var hot := fear > 0.35 and int(t * 10.0) % 2 == 0
+	for c in range(c0, 30 - c0):
+		for r in range(1, ceili((cy + 60.0) / TILE) + 1):
+			Art.atlas(self, theme_idx, Vector2i(14, 0), Vector2(c * TILE, cy - TILE * r))
+		draw_texture_rect_region(Art.ATLAS[theme_idx], Rect2(c * TILE, cy, TILE, TILE), Rect2(14 * 8, 8, 8, 8), Art.C_GOLD if hot else Color.WHITE)
 
 
 # ---------- 截圖 ----------

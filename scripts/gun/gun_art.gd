@@ -1,235 +1,198 @@
 extends RefCounted
-## 往下開槍原型的圖：全部用色塊和簡單形狀畫，怪物借原本的史萊姆和蝙蝠換色。
-## 顏色規則只有一條：紅色＝不能碰、不能踩，只能射。藍綠色＝可以踩。金色＝好東西。
+## 往下開槍原型的圖：原版有的直接用原版（assets/tiles、player、mobs、items、ui），沒有的用 assets/gun/（tools/gun_art/draw_gun.py 產生）。
+## 規矩照原版，寫在 STYLE_GUIDE.md：一點 3 px、只用 Sweetie 16、不透明、座標對齊 3 px。
+## 一眼要看懂的只有一條：身上有鋼刺的不能踩，要用射的；圓頂的都能踩。
 
 const Rules := preload("res://scripts/gun/gun_rules.gd")
 const T := Rules.T
 const F := Rules.F
 const R := Rules.Relic
+const PX := 3.0
+const TILE := 24.0
 
-const INK := Color("0a0d1c")
-const WHITE := Color("ffffff")
-const RED := Color("ff3b4e")
-const RED_DARK := Color("8a1230")
-const CYAN := Color("4ee6d8")
-const CYAN_DARK := Color("167a94")
-const GOLD := Color("ffcd3c")
-const GOLD_DARK := Color("b0701c")
-const PINK := Color("ff7ac0")
-const PINK_DARK := Color("c03a86")
-const STONE := Color("8d95b8")
-const STONE_TOP := Color("d5dbf2")
-const STONE_DARK := Color("5a6188")
-const BRICK := Color("a8683f")
-const BRICK_TOP := Color("d3925c")
-const BRICK_DARK := Color("6b3c28")
-const GREEN := Color("6be35a")
-const GREEN_DARK := Color("2a8040")
-const STEEL := Color("c4cee6")
-const STEEL_DARK := Color("4a5478")
-const PANEL := Color("1b2242")
-const TEXT := Color("c4cdea")
-const DIM := Color("39426b")
-const SHOT := [Color("fff2a8"), Color("ffd23f"), Color("ff8ad8"), Color("ffffff")]
-# 每拿一個詞條換一種井壁顏色
-const WELL := [Color("10142b"), Color("1d1233"), Color("0c2230"), Color("2a1420"), Color("14240f")]
-const FOOT := 18.0
+const C_BG := Color("03050c")
+const C_TEXT := Color("f4f4f4")
+const C_DIM := Color("94b0c2")
+const C_OFF := Color("333c57")
+const C_GOLD := Color("ffcd75")
+const C_MOB := Color("ef7d57")
+const C_HURT := Color("b13e53")
+const C_STONE := Color("566c86")
+const C_ITEM := Color("41a6f6")
+const C_GEM := Color("73eff7")
+const C_GRASS := Color("a7f070")
+const C_CARPET := Color("5d275d")
+const RING := [Color("f4f4f4"), Color("ffcd75"), Color("ef7d57")]
+## 子彈由頭到尾的顏色，連擊越高換一組
+const SHOT := [
+	[Color("f4f4f4"), Color("ffcd75"), Color("ef7d57")],
+	[Color("f4f4f4"), Color("ffcd75"), Color("b13e53")],
+	[Color("f4f4f4"), Color("73eff7"), Color("41a6f6")],
+	[Color("ffcd75"), Color("a7f070"), Color("73eff7")],
+]
+
+const HERO := {
+	"idle": [preload("res://assets/player/idle_0.png"), preload("res://assets/player/idle_1.png")],
+	"run": [preload("res://assets/player/run_0.png"), preload("res://assets/player/run_1.png"), preload("res://assets/player/run_2.png"), preload("res://assets/player/run_3.png")],
+	"fall": [preload("res://assets/player/fall_0.png"), preload("res://assets/player/fall_1.png")],
+	"bounce": [preload("res://assets/player/bounce_0.png")],
+	"land": [preload("res://assets/gun/land_0.png")],
+	"dying": [preload("res://assets/player/dying_0.png"), preload("res://assets/player/dying_1.png"), preload("res://assets/player/dying_2.png")],
+}
+const HERO_FPS := {"idle": 3.0, "run": 10.0, "fall": 6.0, "bounce": 1.0, "land": 1.0, "dying": 5.0}
+const FOES := {
+	F.JELLY: [preload("res://assets/gun/jelly_0.png"), preload("res://assets/gun/jelly_1.png")],
+	F.SLIME: [preload("res://assets/mobs/slime_0.png"), preload("res://assets/mobs/slime_1.png")],
+	F.BAT: [preload("res://assets/mobs/bat_0.png"), preload("res://assets/mobs/bat_1.png"), preload("res://assets/mobs/bat_2.png"), preload("res://assets/mobs/bat_1.png")],
+	F.SHELL: [preload("res://assets/gun/shell_0.png"), preload("res://assets/gun/shell_1.png")],
+	F.BALL: [preload("res://assets/gun/ball_0.png"), preload("res://assets/gun/ball_1.png")],
+	F.GHOST: [preload("res://assets/gun/ghost_0.png"), preload("res://assets/gun/ghost_1.png")],
+}
+const FOE_FPS := {F.JELLY: 7.0, F.SLIME: 5.0, F.BAT: 10.0, F.SHELL: 5.0, F.BALL: 7.0, F.GHOST: 6.0}
+const DEAD := {
+	F.JELLY: preload("res://assets/mobs/slime_dead.png"), F.SLIME: preload("res://assets/mobs/slime_dead.png"),
+	F.BAT: preload("res://assets/mobs/bat_dead.png"), F.SHELL: preload("res://assets/gun/shell_dead.png"),
+	F.BALL: preload("res://assets/gun/ball_dead.png"), F.GHOST: preload("res://assets/gun/ghost_dead.png"),
+}
+## 圖的底邊在怪物中心下面多遠
+const FOE_FOOT := {F.JELLY: 18.0, F.SLIME: 18.0, F.BAT: 18.0, F.SHELL: 18.0, F.BALL: 36.0, F.GHOST: 27.0}
+const ATLAS := [preload("res://assets/tiles/castle.png"), preload("res://assets/tiles/lava.png")]
+const GEM := [preload("res://assets/items/gem.png"), preload("res://assets/items/gem_1.png")]
+const HEART := preload("res://assets/ui/heart.png")
+const HEART_OFF := preload("res://assets/ui/heart_off.png")
+const BRICK := [preload("res://assets/gun/brick_0.png"), preload("res://assets/gun/brick_1.png")]
+const BRICK_GEM := preload("res://assets/gun/brick_gem.png")
+const CRACK := preload("res://assets/gun/spike_crack.png")
+const ALTAR := [preload("res://assets/gun/altar_0.png"), preload("res://assets/gun/altar_1.png")]
+const PARASOL := [preload("res://assets/gun/parasol_0.png"), preload("res://assets/gun/parasol_1.png"), preload("res://assets/gun/parasol_2.png")]
+const PARASOL_OFF := [preload("res://assets/gun/parasol_0_off.png"), preload("res://assets/gun/parasol_1_off.png"), preload("res://assets/gun/parasol_2_off.png")]
+const FLASH := [preload("res://assets/gun/flash_0.png"), preload("res://assets/gun/flash_1.png")]
+const ICONS := {
+	R.SPREAD: preload("res://assets/gun/icon_spread.png"), R.BLAST: preload("res://assets/items/power_blast.png"),
+	R.PAIN: preload("res://assets/gun/icon_pain.png"), R.AIRSTEP: preload("res://assets/gun/icon_airstep.png"),
+	R.BOUNCE: preload("res://assets/gun/icon_bounce.png"), R.RELOAD: preload("res://assets/gun/icon_reload.png"),
+	R.GRAZE: preload("res://assets/gun/icon_graze.png"), R.SHARDS: preload("res://assets/gun/icon_shards.png"),
+	R.HEAL: preload("res://assets/ui/heart.png"), R.AMMO: preload("res://assets/gun/icon_ammo.png"),
+}
 
 const NAMES := {
 	R.SPREAD: "散彈傘", R.BLAST: "踩爆", R.PAIN: "受虐狂錢包", R.AIRSTEP: "踏空者", R.BOUNCE: "彈性折射",
-	R.RELOAD: "金幣上膛", R.GRAZE: "蜻蜓點水", R.SHARDS: "碎磚成彈", R.HEAL: "補血", R.AMMO: "大彈匣",
+	R.RELOAD: "寶石上膛", R.GRAZE: "蜻蜓點水", R.SHARDS: "碎磚成彈", R.HEAL: "補血", R.AMMO: "大彈匣",
 }
+## 一行最多 5 個字，字級只有 36
 const LINES := {
-	R.SPREAD: ["一次射三發", "只用一顆彈藥"],
-	R.BLAST: ["踩到怪就爆炸", "旁邊一起炸掉"],
-	R.PAIN: ["受傷會補滿彈藥", "往四周噴子彈"],
-	R.AIRSTEP: ["子彈用完再按", "空中再跳一次"],
-	R.BOUNCE: ["子彈打到石板", "會彈起來再打"],
-	R.RELOAD: ["撿 4 枚金幣", "就補 1 發子彈"],
-	R.GRAZE: ["落地馬上跳走", "連擊不會斷"],
-	R.SHARDS: ["磚塊射破之後", "碎片也會傷人"],
-	R.HEAL: ["補回 2 格血"],
+	R.SPREAD: ["一次射三發", "只用一顆"],
+	R.BLAST: ["踩到就爆炸", "旁邊一起炸"],
+	R.PAIN: ["受傷補滿", "彈藥，四周", "噴出子彈"],
+	R.AIRSTEP: ["子彈用完", "再按一下", "空中又能跳"],
+	R.BOUNCE: ["子彈打到", "平台會彈", "起來再打"],
+	R.RELOAD: ["撿 4 顆寶石", "補 1 發子彈"],
+	R.GRAZE: ["落地馬上跳", "連擊不會斷"],
+	R.SHARDS: ["磚塊射破後", "碎片會傷人"],
+	R.HEAL: ["補回 2 條命"],
 	R.AMMO: ["彈藥多 2 發"],
 }
 
-
-## 紅色系的圖換成藍綠色
-static func recolor(tex: Texture2D, hue: float) -> ImageTexture:
-	var im := tex.get_image()
-	if im.is_compressed():
-		im.decompress()
-	im.convert(Image.FORMAT_RGBA8)
-	for y in im.get_height():
-		for x in im.get_width():
-			var c := im.get_pixel(x, y)
-			if c.a > 0.1 and c.s > 0.25:
-				im.set_pixel(x, y, Color.from_hsv(hue, c.s * 0.75, minf(1.0, c.v * 1.05), c.a))
-	return ImageTexture.create_from_image(im)
+static var _white := {}
 
 
-static func tile(c: CanvasItem, k: int, p: Vector2, t: float, left: bool, right: bool, cracked: bool) -> void:
-	const S := 48.0
+## 被打到那幾拍整隻變白（原版的白 f4f4f4，不是純白）
+static func white(tex: Texture2D) -> Texture2D:
+	if not _white.has(tex):
+		var im := tex.get_image()
+		if im.is_compressed():
+			im.decompress()
+		im.convert(Image.FORMAT_RGBA8)
+		for y in im.get_height():
+			for x in im.get_width():
+				if im.get_pixel(x, y).a > 0.1:
+					im.set_pixel(x, y, C_TEXT)
+		_white[tex] = ImageTexture.create_from_image(im)
+	return _white[tex]
+
+
+static func snap(v: float) -> float:
+	return roundf(v / PX) * PX
+
+
+## 底邊中心對齊 foot 畫一張圖，放大 zoom 倍、對齊像素格
+static func sprite(c: CanvasItem, tex: Texture2D, foot: Vector2, flip := false, tint := Color.WHITE, zoom := PX) -> void:
+	var sz := tex.get_size() * zoom
+	var p := Vector2(snap(foot.x - sz.x / 2.0), snap(foot.y - sz.y))
+	c.draw_texture_rect(tex, Rect2(p, Vector2(-sz.x if flip else sz.x, sz.y)), false, tint)
+
+
+## 圖集裡的一格磚
+static func atlas(c: CanvasItem, theme: int, at: Vector2i, p: Vector2) -> void:
+	c.draw_texture_rect_region(ATLAS[theme], Rect2(p, Vector2(TILE, TILE)), Rect2(at.x * 8, at.y * 8, 8, 8))
+
+
+## 關卡一格 48 px = 圖集 2 格寬。p 是站得到的那條線的左端；n 是第幾格，中段用來輪花樣
+static func tile(c: CanvasItem, theme: int, k: int, p: Vector2, t: float, left: bool, right: bool, n: int, cracked := false) -> void:
 	match k:
-		T.STONE:
-			c.draw_rect(Rect2(p, Vector2(S, 40)), STONE_DARK)
-			c.draw_rect(Rect2(p, Vector2(S, 30)), STONE)
-			c.draw_rect(Rect2(p, Vector2(S, 9)), STONE_TOP)
-			if left:
-				c.draw_rect(Rect2(p, Vector2(4, 40)), STONE_TOP)
-			if right:
-				c.draw_rect(Rect2(p + Vector2(S - 4, 9), Vector2(4, 31)), STONE_DARK)
-		T.BRICK, T.COIN_BRICK:
-			c.draw_rect(Rect2(p + Vector2(1, 0), Vector2(S - 2, 44)), BRICK_DARK)
-			c.draw_rect(Rect2(p + Vector2(3, 0), Vector2(S - 6, 38)), BRICK)
-			c.draw_rect(Rect2(p + Vector2(3, 0), Vector2(S - 6, 7)), BRICK_TOP)
-			c.draw_polyline([p + Vector2(16, 7), p + Vector2(24, 18), p + Vector2(18, 26), p + Vector2(27, 38)], BRICK_DARK, 3.0)
-			if k == T.COIN_BRICK:
-				coin(c, p + Vector2(24, 22), t + p.x * 0.01, 0.75)
-		T.SPIKE:
-			c.draw_rect(Rect2(p + Vector2(1, 8), Vector2(S - 2, 32)), RED_DARK)
-			c.draw_rect(Rect2(p + Vector2(1, 8), Vector2(S - 2, 8)), RED)
-			for i in 3:
-				c.draw_colored_polygon([p + Vector2(i * 16 + 1, 10), p + Vector2(i * 16 + 15, 10), p + Vector2(i * 16 + 8, -14)], WHITE if cracked else RED)
-			if cracked:
-				c.draw_polyline([p + Vector2(10, 12), p + Vector2(22, 22), p + Vector2(16, 30), p + Vector2(32, 40)], INK, 4.0)
-		T.SPRING:
-			c.draw_rect(Rect2(p + Vector2(2, 28), Vector2(S - 4, 14)), GREEN_DARK)
-			c.draw_polyline([p + Vector2(8, 28), p + Vector2(40, 23), p + Vector2(8, 17), p + Vector2(40, 11)], WHITE, 4.0)
-			c.draw_rect(Rect2(p, Vector2(S, 11)), GREEN)
-		T.ALTAR:
-			var g := 0.5 + 0.5 * sin(t * 5.0 + p.x * 0.02)
-			c.draw_rect(Rect2(p, Vector2(S, 42)), GOLD_DARK)
-			c.draw_rect(Rect2(p, Vector2(S, 14)), GOLD.lerp(WHITE, g * 0.6))
-
-
-static func coin(c: CanvasItem, p: Vector2, t: float, s := 1.0) -> void:
-	var k := absf(cos(t * 5.0)) * 0.8 + 0.2
-	c.draw_rect(Rect2(p - Vector2(9 * k + 2, 11) * s, Vector2(18 * k + 4, 22) * s), GOLD_DARK)
-	c.draw_rect(Rect2(p - Vector2(8 * k, 9) * s, Vector2(16 * k, 18) * s), GOLD)
-	c.draw_rect(Rect2(p - Vector2(3 * k, 5) * s, Vector2(6 * k, 10) * s), WHITE)
-
-
-static func foe(c: CanvasItem, f: Rules.Foe, p: Vector2, t: float, white: bool, tex: Dictionary, look: Vector2) -> void:
-	match f.kind:
-		F.JELLY, F.SLIME:
-			if f.kind == F.JELLY:                   # 有翅膀的浮在空中
-				var up := sin(t * 14.0 + f.ox) * 9.0
-				for s in [-1, 1]:
-					c.draw_colored_polygon([p + Vector2(s * 20, 2), p + Vector2(s * 44, -12 - up), p + Vector2(s * 40, 4 - up * 0.4)], WHITE)
-			_sprite(c, tex.slime[int(t * 5.0 + f.ox) % 2], p + Vector2(0, FOOT), 4.0, 1, white)
-		F.BAT:
-			_sprite(c, tex.bat[int(t * 10.0) % 3], p + Vector2(0, FOOT), 4.0, f.dir, white)
-		F.SHELL:
-			# 子彈從上面來，所以殼在上面；頭頂平平的可以踩
-			c.draw_rect(Rect2(p + Vector2(-20, -2), Vector2(40, 20)), CYAN_DARK)
-			for s in [-1, 1]:
-				c.draw_rect(Rect2(p + Vector2(s * 10 - 4, 4), Vector2(8, 9)), WHITE)
-				c.draw_rect(Rect2(p + Vector2(s * 10 - 2, 7), Vector2(5, 6)), INK)
-			c.draw_colored_polygon([p + Vector2(-32, 2), p + Vector2(-26, -18), p + Vector2(26, -18), p + Vector2(32, 2)], WHITE if white else STEEL)
-			c.draw_rect(Rect2(p + Vector2(-32, -4), Vector2(64, 6)), STEEL_DARK)
-			c.draw_rect(Rect2(p + Vector2(-26, -20), Vector2(52, 6)), CYAN)
-		F.BALL:
-			var a := t * 1.6 + f.ox
-			for i in 8:
-				var v := Vector2.from_angle(a + i * TAU / 8.0)
-				var n := v.orthogonal() * 8.0
-				c.draw_colored_polygon([p + v * 16 + n, p + v * 16 - n, p + v * 34], WHITE if white else RED)
-			c.draw_circle(p, 21, WHITE if white else RED)
-			c.draw_circle(p, 15, WHITE if white else RED_DARK)
-			for s in [-1, 1]:
-				c.draw_colored_polygon([p + Vector2(s * 2, -1), p + Vector2(s * 11, -7), p + Vector2(s * 9, 4)], GOLD)
-		F.GHOST:
-			for i in 5:
-				var x := -24.0 + i * 12.0
-				c.draw_colored_polygon([p + Vector2(x - 7, 8), p + Vector2(x + 7, 8), p + Vector2(x + sin(t * 9.0 + i) * 5.0, 34)], WHITE if white else RED_DARK)
-			c.draw_circle(p, 26, WHITE if white else RED)
-			c.draw_circle(p, 15, WHITE)
-			c.draw_circle(p + look * 7.0, 8, INK)
-
-
-static func _sprite(c: CanvasItem, im: Texture2D, foot: Vector2, s: float, face: int, white: bool) -> void:
-	var size := im.get_size() * s
-	var r := Rect2(foot - Vector2(size.x / 2.0, size.y), size)
-	if face < 0:
-		r.size.x = -size.x
-	c.draw_texture_rect(im, r, false, Color(6, 6, 6) if white else WHITE)
-
-
-## 公主的武器：倒過來拿的洋傘。開槍時傘面撐開，所以掉得比較慢
-static func parasol(c: CanvasItem, p: Vector2, open: float, empty: bool, tint: Color) -> void:
-	var a := STEEL_DARK if empty else PINK
-	var b := DIM if empty else PINK_DARK
-	var w := 15.0 + 35.0 * open
-	var top := p.y + 6.0 - open * 6.0
-	var tip := p.y + 30.0
-	c.draw_line(Vector2(p.x, p.y - 20), Vector2(p.x, tip), WHITE, 4.0)
-	c.draw_colored_polygon([Vector2(p.x - w, top), Vector2(p.x + w, top), Vector2(p.x, tip)], b)
-	c.draw_colored_polygon([Vector2(p.x - w * 0.45, top), Vector2(p.x + w * 0.45, top), Vector2(p.x, tip)], a)
-	c.draw_rect(Rect2(p.x - w - 2, top - 5, w * 2 + 4, 6), STEEL_DARK if empty else WHITE)
-	c.draw_rect(Rect2(p.x - 3, tip - 4, 6, 8), tint)
-
-
-static func heart(c: CanvasItem, p: Vector2, s: float, full: bool) -> void:
-	var rows := [".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."]
-	for y in 6:
-		for x in 7:
-			if rows[y][x] == "#":
-				var col := DIM
-				if full:
-					col = WHITE if (x == 1 and y == 1) else RED
-				c.draw_rect(Rect2(p + Vector2(x - 3.5, y - 3.0) * s, Vector2(s, s)), col)
-
-
-## 詞條圖示，s 是半徑
-static func icon(c: CanvasItem, r: int, p: Vector2, s: float, t: float) -> void:
-	match r:
-		R.SPREAD:
-			for a in [-0.45, 0.0, 0.45]:
-				var v := Vector2(sin(a), cos(a))
-				var k := fmod(t * 1.5, 1.0)
-				c.draw_line(p + v * s * k * 0.4, p + v * s * (0.3 + k * 0.6), SHOT[1], s * 0.16)
-			c.draw_colored_polygon([p + Vector2(-s * 0.5, -s * 0.85), p + Vector2(s * 0.5, -s * 0.85), p + Vector2(0, -s * 0.35)], PINK)
-		R.BLAST:
-			var k := fmod(t * 1.4, 1.0)
-			for i in 8:
-				var v := Vector2.from_angle(i * TAU / 8.0)
-				c.draw_line(p + v * s * (0.35 + k * 0.3), p + v * s * (0.6 + k * 0.4), GOLD, s * 0.13)
-			c.draw_circle(p, s * 0.32, CYAN)
-		R.PAIN:
-			heart(c, p, s * 0.12, true)
-			for i in 6:
-				var v := Vector2.from_angle(i * TAU / 6.0 + 0.5)
-				var k := 0.6 + 0.35 * fmod(t * 1.5, 1.0)
-				c.draw_rect(Rect2(p + v * s * k - Vector2(s, s) * 0.07, Vector2(s, s) * 0.14), GOLD)
-		R.AIRSTEP:
+		T.STONE:                    # 原版的草地平台：草葉那列在站立面上方
 			for i in 2:
-				var y := s * (0.5 - i * 0.5) + sin(t * 6.0) * s * 0.06
-				c.draw_colored_polygon([p + Vector2(-s * 0.55, y), p + Vector2(s * 0.55, y), p + Vector2(0, y - s * 0.55)], WHITE if i == 1 else CYAN)
-		R.BOUNCE:
-			c.draw_rect(Rect2(p + Vector2(-s * 0.8, s * 0.5), Vector2(s * 1.6, s * 0.25)), STONE_TOP)
-			c.draw_line(p + Vector2(-s * 0.7, -s * 0.7), p + Vector2(0, s * 0.45), SHOT[1], s * 0.14)
-			c.draw_line(p + Vector2(0, s * 0.45), p + Vector2(s * 0.7, -s * 0.7), SHOT[1], s * 0.14)
-			c.draw_circle(p + Vector2(s * 0.7, -s * 0.7), s * 0.18, WHITE)
-		R.RELOAD:
-			coin(c, p + Vector2(-s * 0.45, 0), t, s / 26.0)
-			for i in 3:
-				c.draw_rect(Rect2(p + Vector2(s * 0.15 + i * s * 0.3, -s * 0.4), Vector2(s * 0.18, s * 0.8)), SHOT[1] if fmod(t * 2.0, 4.0) > i else DIM)
-		R.GRAZE:
-			c.draw_rect(Rect2(p + Vector2(-s * 0.8, s * 0.5), Vector2(s * 1.6, s * 0.25)), STONE_TOP)
-			var last := p + Vector2(-s * 0.8, -s * 0.6)
-			for i in range(1, 13):
-				var u := i / 12.0
-				var q := p + Vector2(lerpf(-s * 0.8, s * 0.8, u), s * 0.45 - absf(cos(u * PI)) * s * 1.05)
-				c.draw_line(last, q, PINK, s * 0.12)
-				last = q
-		R.SHARDS:
-			c.draw_rect(Rect2(p - Vector2(s, s) * 0.3, Vector2(s, s) * 0.6), BRICK)
-			for i in 6:
-				var v := Vector2.from_angle(i * TAU / 6.0 + 0.3)
-				var k := 0.55 + 0.4 * fmod(t * 1.5, 1.0)
-				c.draw_rect(Rect2(p + v * s * k - Vector2(s, s) * 0.1, Vector2(s, s) * 0.2), BRICK_TOP)
-		R.HEAL:
-			heart(c, p + Vector2(0, sin(t * 5.0) * s * 0.06), s * 0.22, true)
-		R.AMMO:
-			for i in 5:
-				c.draw_rect(Rect2(p + Vector2(-s * 0.75 + i * s * 0.32, -s * 0.5), Vector2(s * 0.2, s)), SHOT[1] if i < 3 or fmod(t, 0.6) < 0.3 else WHITE)
+				var end := left and i == 0 or right and i == 1
+				var col := (0 if i == 0 else 6) if end else 1 + posmod(n * 4 + i * 2, 5)
+				for j in 2:
+					atlas(c, theme, Vector2i(col, j), p + Vector2(i, j - 1) * TILE)
+		T.SPIKE:
+			for i in 2:
+				var end := left and i == 0 or right and i == 1
+				for j in 2:
+					atlas(c, theme, Vector2i(7 + ((0 if i == 0 else 2) if end else 1), j), p + Vector2(i, j - 1) * TILE)
+			if cracked:
+				c.draw_texture_rect(CRACK, Rect2(p - Vector2(0, TILE), Vector2(48, 48)), false)
+		T.SPRING:
+			for i in 2:
+				atlas(c, theme, Vector2i(i * 2, 2), p + Vector2(i * TILE, 0))
+		T.BRICK, T.COIN_BRICK:
+			var tex: Texture2D = BRICK_GEM if k == T.COIN_BRICK else BRICK[posmod(n, 2)]
+			c.draw_texture_rect(tex, Rect2(p, tex.get_size() * PX), false)
+		T.ALTAR:
+			var tex: Texture2D = ALTAR[int(t * 4.0) % 2]
+			c.draw_texture_rect(tex, Rect2(p, tex.get_size() * PX), false)
+
+
+static func gem(c: CanvasItem, p: Vector2, t: float, id: int) -> void:
+	sprite(c, GEM[1 if int(t * 6.0 + id) % 8 == 0 else 0], p + Vector2(0, 12))
+
+
+## p 是怪物中心。look：獨眼往哪邊看
+static func foe(c: CanvasItem, kind: int, p: Vector2, t: float, dir: int, lit: bool, look: Vector2) -> void:
+	var set_: Array = FOES[kind]
+	var tex: Texture2D = set_[int(t * FOE_FPS[kind]) % set_.size()]
+	var foot := p + Vector2(0, FOE_FOOT[kind])
+	sprite(c, white(tex) if lit else tex, foot, dir < 0 and kind != F.GHOST and kind != F.BALL)
+	if kind == F.GHOST:
+		var at := Vector2(snap(foot.x - 28.5), snap(foot.y - 57.0)) + Vector2(27, 27) + (look * Vector2(2.4, 1.4)).round() * PX
+		c.draw_rect(Rect2(at - Vector2(3, 3), Vector2(9, 9)), Color("1a1c2c"))
+
+
+## 子彈：一串方塊，頭最大，不旋轉圖片，斜著飛也不會出現歪的像素
+static func shot(c: CanvasItem, p: Vector2, v: Vector2, tier: int, t: float) -> void:
+	var cols: Array = SHOT[tier]
+	var turn := int(t * 14.0) if tier == 3 else 0
+	var big := PX * (4 + mini(tier, 2))
+	for i in range(5, -1, -1):
+		var s := maxf(PX, big - PX * (i / 2 if i < 4 else i - 1))
+		var q := (p - v * i * 9.0 - Vector2(s, s) / 2.0).snapped(Vector2(PX, PX))
+		c.draw_rect(Rect2(q, Vector2(s, s)), cols[(mini(i / 2, 2) + turn) % 3])
+
+
+## 往外擴的方塊圈，跟原版踩怪爆炸同一套。share 0 到 1
+static func ring(c: CanvasItem, at: Vector2, r: float, share: float) -> void:
+	var size := PX * (4 - int(share * 3.0))
+	for i in 20:
+		var p := (at + Vector2.from_angle(TAU * i / 20.0) * r * (0.3 + 0.7 * share)).snapped(Vector2(PX, PX))
+		c.draw_rect(Rect2(p - Vector2(size, size) / 2.0, Vector2(size, size)).abs(), RING[mini(int(share * 3.0), 2)])
+
+
+## 一排彈藥格：亮的是還有的。mid 是整排上緣中心
+static func pips(c: CanvasItem, mid: Vector2, total: int, lit: int, w: float, h: float, on: Color) -> void:
+	var step := w + PX
+	var x := snap(mid.x - (total * step - PX) / 2.0)
+	var y := snap(mid.y)
+	c.draw_rect(Rect2(x - PX, y - PX, total * step + PX, h + PX * 2), C_BG)
+	for i in total:
+		c.draw_rect(Rect2(x + i * step, y, w, h), on if i < lit else C_OFF)
