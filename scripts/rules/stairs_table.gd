@@ -26,7 +26,7 @@ var fly_permille: PackedInt64Array = []      # 踩怪往下打：這層飄著一
 var rest_every: int = 0                       # 踩怪往下打：每幾樓一個休息層（三塊平台各擺一個能力）；沒寫就是沒有
 var bank_px: PackedInt64Array = []           # 踩怪往下打：領獎時一隻把天花板震退幾 px；能力越拿越多，越深震得越少才追得上；沒寫就是 130
 var far_px: PackedInt64Array = []            # 踩怪往下打：天花板最多被甩開幾 px，越深跟得越緊；沒寫就是 744
-var lives: int = 3                           # 幾條命；踩怪往下打是 1（多米 2026-12-24：要超難，一般新手不該超過第 20 樓）
+var lives: int = 3                           # 幾條命；踩怪往下打第 6 版是 1（多米 2026-12-24 要超難），第 7 版回到 3
 var gem_permille: PackedInt64Array = []      # 從這塊安全平台往下排一條寶石路線的機率；沒寫就是 0
 var errors: PackedStringArray = []
 
