@@ -8,6 +8,7 @@ const Levels := preload("res://scripts/rules/stairs_levels.gd")
 const Table := preload("res://scripts/rules/stairs_table.gd")
 const Bot := preload("res://scripts/lab/stairs_bot.gd")
 const StompBot := preload("res://scripts/lab/stomp_bot.gd")
+const BuildBot := preload("res://scripts/lab/build_bot.gd")
 const Audio := preload("res://scripts/audio.gd")
 const Ach := preload("res://scripts/achievements.gd")
 const Store := preload("res://scripts/save_store.gd")
@@ -20,6 +21,9 @@ const BadgePage := preload("res://scripts/ui/badge_page.gd")
 const OutfitPage := preload("res://scripts/ui/outfit_page.gd")
 const Outfits := preload("res://scripts/outfits.gd")
 const PowerArt := preload("res://scripts/ui/power_art.gd")
+const SkillArt := preload("res://scripts/ui/skill_art.gd")
+const PickPage := preload("res://scripts/ui/pick_page.gd")
+const BeastArt := preload("res://scripts/ui/beast_art.gd")
 const K := Levels.Kind
 const SUB := 16.0
 
@@ -46,6 +50,9 @@ const DEATH_TEXT := {
 	Rules.Death.SPIKE: "踩到尖刺了！",
 	Rules.Death.MOB: "被怪物碰到了！",
 }
+const EATEN_TEXT := "被上面的大嘴怪吃掉了！"      # 寶石升級的天花板是怪獸的嘴
+const MOUTH_TOP := 72.0             # 最短的螢幕天花板放在這裡（iPhone SE 本來就是這個位置），才看得出是一張嘴
+const HOME_BAR := 60.0              # 長螢幕底部留給手機的橫條，天花板往下讓的時候不吃到這一段
 
 # 主題：每過一段樓層換一次背景、牆壁和飄浮粒子
 ## 主題順序 = TileSet 來源編號（tools/art/build_tileset.gd）
@@ -89,6 +96,28 @@ const C_GRASS := Color("a7f070")    # 休息層沒選的那兩塊碎掉
 const REST_HINT_AT := 4             # 離休息層幾層時出提示
 const RING_TIME := 0.24             # 爆炸圈、擋天花板的圈
 const RING_COLS := [Color("f4f4f4"), Color("ffcd75"), Color("ef7d57")]
+## 寶石升級玩法
+const RESUME_TICKS := 36            # 選完卡停多久才繼續（0.6 秒）：畫面剛亮回來，先讓人看清楚自己在哪
+const PICK_DELAY := 15              # 升級後停格幾拍才跳出選卡：先看到是吃了什麼、踩了什麼才升級的
+const XP_RIGHT := 486.0             # 經驗條的右緣：再過去是樓層數
+const C_WHITE := Color("f4f4f4")
+const C_DIM := Color("566c86")      # 用完的次數
+const C_OFF := Color("333c57")      # 還沒滿的格子
+const C_ICE := Color("73eff7")
+const C_FEED := Color("a7f070")
+## 大嘴為什麼停住 -> 表情（beast_art.gd 的 why）、嘴下面那條倒數的顏色。順序照 Rules.Why
+const WHY_FACE := ["", "chew", "choke", "sleep", "ice", "hurt"]
+const WHY_COLS := [Color("f4f4f4"), Color("a7f070"), Color("ef7d57"), Color("ffcd75"), Color("73eff7"), Color("ef7d57")]
+const OUCH := ["好痛！", "啊嗚！", "別扎我！"]
+const BACK_SPEED := 1100.0          # 大嘴往上退：規則是一拍就到，畫面用這個速度滑上去（px/s）
+const BACK_WAIT := {"burp": 0.5, "stab": 0.2, "soft": 0.3, "eat": 0.25}      # 先在原地把表情演完再退，不然臉馬上跑出畫面，看不到牠怎麼了（秒）
+const WORD_TIME := 1.0              # 大嘴旁邊的字留多久
+const FLASH_TIME := 0.12
+const GAUGE_H := 39.0               # 能力列下面那幾條（魔力、打嗝……）一行多高
+const TOOTH_OLD := 90               # 牙齒平台剩幾拍開始閃
+## 現在踩得碎的尖刺換顏色：平常是金色的刺尖，凍住時（脆脆冰刺）整塊變冰。原圖顏色 -> 新顏色
+const SPIKE_GOLD := {"f4f4f4": "ffcd75", "94b0c2": "ef7d57"}
+const SPIKE_ICE := {"5d275d": "3b5dc9", "b13e53": "41a6f6", "ef7d57": "73eff7", "ffcd75": "73eff7", "94b0c2": "73eff7", "1a1c2c": "29366f", "333c57": "3b5dc9", "566c86": "41a6f6"}
 
 enum State { TITLE, PLAYING, DEAD }
 enum AdStep { NONE, WAIT, SHOWING }     # 死掉之後、結算頁之前的全螢幕廣告
@@ -160,6 +189,35 @@ var auto_idle := false                 # --idle：自動試玩時完全不按，
 var pops: Array = []                   # 飄起來的加分字：{"text", "p", "t", "col"}
 var lbl_banner: Label
 var banner_t := 0.0
+# 寶石升級玩法
+var skill_tex := []                    # 能力 -> [亮的圖, 暗的圖]
+var gem_big_tex: Array[Texture2D] = [] # 值 3 顆的大寶石
+var pick_page: PickPage
+var resume_left := 0                   # 選完卡還要停幾拍
+var pick_wait := 0                     # 升級後已經停格幾拍
+var xp_flash := 0.0                    # 升級了，經驗條還要閃多久
+var xp_tick := 0.0                     # 剛吃到寶石，經驗條亮一下
+var beast: BeastArt                    # 天花板的怪獸
+var mouth_on := false                  # 這一局天花板是怪獸的嘴（標題頁一律是尖刺）
+var hold_total := 0                    # 大嘴這一次總共停幾拍（畫倒數用）
+var prop_tex := {}                     # 牙齒平台、皇冠、小怪頭上的刺、碎片
+var spike_tex := {}                    # "主題_gold"、"主題_ice" -> 換過顏色的尖刺平台
+var crown_pic: Sprite2D                # 公主頭上的刺刺皇冠
+var flash: TextureRect                 # 結冰、集滿那一下的白色網點
+var flash_t := 0.0
+var calm := false                      # 手機開了「減少動態效果」：不閃白、寶石升級的畫面不震
+var up_show := 0.0                     # 大嘴現在畫在退開多遠的地方（px），慢慢滑到 rules.up
+var back_t := 0.0                      # 剛往上退，風的線條還要畫多久
+var back_wait := 0.0                   # 還要演多久才開始退
+var eat_x := W / 2                     # 上一個飛進嘴裡的東西是從哪裡進去的（螢幕 x）
+var word := {}                         # 大嘴講的話，一次一句：{"text", "col", "big", "x", "t", "life"}
+var said := {}                         # 不要一直講的話 -> 上次講是什麼時候
+var debug_skills: PackedStringArray = []   # --skills=2,1,0,1,0,0,0,0,0,1,0,0（順序照 Skill 前十二個），debug build 才有效
+var auto_pick := ""                    # --pick=feed|stab|magic：自動試玩偏選哪一派，沒給就選第一張
+var debug_safe := 0.0                  # --safe=108：電腦上假裝有瀏海，debug build 才有效
+var auto_secs := 0.0                   # --secs=40：自動試玩玩幾秒就結束，沒給照原本的
+var auto_picks := 0                    # 自動試玩：選過幾次卡
+var auto_pick_at := 0.0                # 自動試玩：選卡畫面要等到什麼時候才選（先截圖）
 
 var audio: Audio
 var store: Store                 # 存檔：最高紀錄、聲音、成就
@@ -181,7 +239,7 @@ var show_hitbox := false         # debug build 按 H 開關：把真正的判定
 var autotest := false
 var auto_t := 0.0
 var shots_done := {}
-var bot: RefCounted              # Bot 或 StompBot
+var bot: RefCounted              # Bot、StompBot 或 BuildBot
 var auto_tier := "一般"         # --tier=高手 可以換
 var auto_events := {}            # 每種事件第一次發生時截一張圖
 
@@ -199,19 +257,27 @@ func _ready() -> void:
 			auto_tier = a.split("=")[1]
 		elif a.begins_with("--powers=") and OS.is_debug_build():
 			debug_powers = a.split("=")[1].split(",")
+		elif a.begins_with("--skills=") and OS.is_debug_build():
+			debug_skills = a.split("=")[1].split(",")
+		elif a.begins_with("--safe=") and OS.is_debug_build():
+			debug_safe = float(a.split("=")[1])
+		elif a.begins_with("--pick="):
+			auto_pick = a.split("=")[1]
+		elif a.begins_with("--secs="):
+			auto_secs = float(a.split("=")[1])
 		elif a == "--idle":
 			auto_idle = true
 	if autotest or "--ads=off" in args:
 		ads_on = false
-	tables = {"classic": Table.load_file("res://data/stairs.json"), "dive": Table.load_file("res://data/stairs_dive.json"),
-		"stomp": Table.load_file("res://data/stairs_stomp.json")}
+	tables = {"build": Table.load_file("res://data/stairs_build.json"), "classic": Table.load_file("res://data/stairs.json"),
+		"dive": Table.load_file("res://data/stairs_dive.json"), "stomp": Table.load_file("res://data/stairs_stomp.json")}
 	audio = Audio.new()
 	add_child(audio)
 	store = Store.new(save_path)
 	store.read_only = autotest
 	store.load_file(Ach.LIST.map(func(a): return a.id))
 	Ach.backfill(store)
-	for m in Store.MODES:            # --classic、--dive、--stomp
+	for m in Store.MODES:            # --build、--classic、--dive、--stomp
 		if "--" + m in args:
 			store.mode = m
 	table = tables[store.mode]
@@ -247,6 +313,11 @@ func _load_textures() -> void:
 	heart_tex = [load("res://assets/ui/heart.png"), load("res://assets/ui/heart_off.png")]
 	gem_tex = [load("res://assets/items/gem.png"), load("res://assets/items/gem_1.png")]
 	power_tex = PowerArt.load_tex()
+	skill_tex = SkillArt.load_tex()
+	beast = BeastArt.new()
+	gem_big_tex = [load("res://assets/items/gem_big.png"), load("res://assets/items/gem_big_1.png")]
+	for n in ["tooth_1", "tooth_2", "tooth_1_old", "tooth_2_old", "thorns_1", "thorns_2", "mob_spikes", "shards_0", "shards_1"]:
+		prop_tex[n] = load("res://assets/beast/%s.png" % n)
 	for kind in ITEMS:
 		item_tex[kind] = load("res://assets/items/%s.png" % ITEMS[kind].name)
 
@@ -261,6 +332,18 @@ func _build_layers() -> void:
 	stair_layer.scale = Vector2(PX, PX)
 	stair_layer.z_index = -1
 	add_child(stair_layer)
+	calm = DisplayServer.accessibility_should_reduce_animation() == 1
+	# 閃白用網點，不用半透明（會混出調色盤外的顏色）。公主畫在它上面，閃的時候還是看得到自己
+	var dots := Image.create(6, 6, false, Image.FORMAT_RGBA8)
+	dots.fill_rect(Rect2i(0, 0, 3, 3), C_WHITE)
+	dots.fill_rect(Rect2i(3, 3, 3, 3), C_WHITE)
+	flash = TextureRect.new()
+	flash.texture = ImageTexture.create_from_image(dots)
+	flash.stretch_mode = TextureRect.STRETCH_TILE
+	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flash.z_index = 4
+	flash.visible = false
+	add_child(flash)
 
 ## 換主題就整張換背景地圖（紅白機沒有淡入淡出）。放兩份上下接，捲動時無縫重複。
 func _show_bg(i: int) -> void:
@@ -288,14 +371,10 @@ func _on_resize() -> void:
 	hud_top = 0.0
 	if screen.y > 0 and safe.size.y > 0:
 		hud_top = max(0.0, safe.position.y * H / float(screen.y))
-	# 沒有上方黑條：天花板磚帶直接貼在手機安全區下緣（對齊磚格），磚帶佔 [ceiling_y - TILE, ceiling_y)
-	ceiling_y = ceil(hud_top / TILE) * TILE + TILE
+	hud_top = maxf(hud_top, debug_safe)
+	_place_ceiling()
 	if lbl_floor:
-		# 樓層數直接疊在畫面上：右上角、天花板尖刺下面、牆內側
-		lbl_floor.position = Vector2(W - TILE - 12 - 280, ceiling_y + TILE + 6)
-		lbl_banner.position = Vector2(0, H * 0.22)
-		title_page.stand_y = ceiling_y + Levels.FIRST_Y / SUB
-		for page in [title_page, result_page, badge_page, outfit_page]:
+		for page in [title_page, result_page, badge_page, outfit_page, pick_page]:
 			page.layout(H, hud_top)
 		ad_cover.size = Vector2(W, H)
 		if fake_ads:
@@ -304,11 +383,35 @@ func _on_resize() -> void:
 			if not result_page.fits_banner(result_page.ad_h):
 				result_page.ad_h = 0.0
 			_update_banner()
+
+## 天花板的位置，還有跟著它走的字。怪獸的臉比尖刺高，長螢幕把底下用不到的高度讓給它，看得到的樓梯不會變少
+func _place_ceiling() -> void:
+	# 沒有上方黑條：天花板磚帶直接貼在手機安全區下緣（對齊磚格），磚帶佔 [ceiling_y - TILE, ceiling_y)
+	ceiling_y = ceil(hud_top / TILE) * TILE + TILE
+	if mouth_on:
+		var most := maxf(MOUTH_TOP, H - PLAY_H - HOME_BAR)
+		ceiling_y = maxf(ceiling_y, floorf(minf(hud_top + BeastArt.FACE_H, most) / TILE) * TILE)
+	if lbl_floor:
+		# 樓層數直接疊在畫面上：右上角、天花板尖刺下面、牆內側
+		lbl_floor.position = Vector2(W - TILE - 12 - 280, ceiling_y + TILE + 6)
+		lbl_banner.position = Vector2(0, H * 0.22)
+		title_page.stand_y = ceiling_y + Levels.FIRST_Y / SUB
+		pick_page.top = _hud_bottom()
 		_place_pickup()
 
-## 算分數的玩法右上角有兩行字，提示要再低一點
+## 算分數的玩法右上角有兩行字，提示要再低一點。寶石升級排在能力列、魔力條的下面
 func _place_pickup() -> void:
-	lbl_pickup.position = Vector2(0, _snap(ceiling_y + TILE * (4 if store.mode == "classic" else 6)))
+	lbl_pickup.position = Vector2(0, _hud_bottom() + 6.0 if store.mode == "build" else _snap(ceiling_y + TILE * (4 if store.mode == "classic" else 6)))
+	# 寶石升級集滿時大字和兩行說明一起出來：長螢幕上大字要再低一點才不會疊到
+	lbl_banner.position.y = maxf(H * 0.22, lbl_pickup.position.y + 99.0) if store.mode == "build" else H * 0.22
+
+## 愛心、經驗條、手上的能力（寶石升級還有魔力那幾條）這一段的下緣。選卡畫面從這裡往下才蓋暗
+func _hud_bottom() -> float:
+	var bars := _gauges()
+	return _gauge_top() + (0.0 if bars.is_empty() else (bars[-1].row + 1) * GAUGE_H)
+
+func _gauge_top() -> float:
+	return _snap(ceiling_y + TILE + 54.0 + 60.0)
 
 ## 角色動畫：assets/player/ 每格一張同樣大小的圖，腳底貼齊底邊（tools/art/draw_hero.py 產生）
 ## 穿戴道具時換整套圖：_h 頭盔、_b 鐵靴、_hb 兩個都有；死亡動畫只有普通版
@@ -317,6 +420,12 @@ func _build_sprite() -> void:
 	sprite.scale = Vector2(SPRITE_SCALE, SPRITE_SCALE)
 	sprite.z_index = 5
 	add_child(sprite)
+	crown_pic = Sprite2D.new()
+	crown_pic.scale = Vector2(PX, PX)
+	crown_pic.centered = false
+	crown_pic.z_index = 6
+	crown_pic.visible = false
+	add_child(crown_pic)
 	_dress_sprite()
 	sprite.play("idle")
 
@@ -372,6 +481,10 @@ func _build_hud() -> void:
 	outfit_page.setup_art(atlas_tex[0])
 	result_page.dress(store.worn)
 	result_page.cue.connect(audio.play)
+	pick_page = PickPage.new()
+	pick_page.setup(font)
+	pick_page.setup_art()
+	layer.add_child(pick_page)
 	ad_cover = ColorRect.new()
 	ad_cover.color = C_BG
 	ad_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -422,6 +535,25 @@ func _reset_world() -> void:
 			rules.powers[i] = clampi(int(debug_powers[i]), 0, Rules.POWER_MAX)
 		rules.crush_left = rules.powers[Rules.Power.CRUSH]
 		rules.saves_left = rules.powers[Rules.Power.SAVE]
+	if rules.build and not debug_skills.is_empty():
+		for i in mini(debug_skills.size(), Rules.SKILL_COUNT):
+			for n in mini(int(debug_skills[i]), Rules.max_level(i)):
+				rules.give(i)
+				rules.picks_made += 1                 # 不是第一次升級了，不然三張卡固定是起手
+	resume_left = 0
+	pick_wait = 0
+	xp_flash = 0.0
+	xp_tick = 0.0
+	hold_total = 0
+	up_show = 0.0
+	back_t = 0.0
+	back_wait = 0.0
+	flash_t = 0.0
+	word = {}
+	said.clear()
+	beast.reset()
+	if pick_page:
+		pick_page.close()
 	floor_count = rules.floor_count()
 	total_scroll = rules.camera_y / SUB
 	spring_t.clear()
@@ -455,8 +587,9 @@ func _reset_world() -> void:
 	sprite.modulate = Color.WHITE
 	sprite.play("idle")
 	if autotest:
-		bot = StompBot.new(auto_tier, run_seed) if rules.stomp else Bot.new(auto_tier, run_seed)
-		bot.bold = 200
+		bot = StompBot.new(auto_tier, run_seed) if rules.stomp else BuildBot.new(auto_tier, run_seed) if rules.build else Bot.new(auto_tier, run_seed)
+		if not rules.build:
+			bot.bold = 200
 
 func _theme_for(f: int) -> int:
 	var want := 0
@@ -467,6 +600,9 @@ func _theme_for(f: int) -> int:
 
 func _show_title() -> void:
 	state = State.TITLE
+	mouth_on = false
+	_place_ceiling()
+	pos = _player_screen()
 	lbl_floor.text = ""
 	audio.duck(false)
 	audio.music("title")
@@ -483,6 +619,8 @@ func _show_title() -> void:
 func _start_game() -> void:
 	if not table.errors.is_empty():
 		return
+	mouth_on = store.mode == "build"
+	_place_ceiling()
 	_reset_world()
 	audio.play("start")
 	audio.duck(false)
@@ -492,8 +630,8 @@ func _start_game() -> void:
 	ads.hide_banner()
 	title_page.close()
 	state = State.PLAYING
-	hints = {} if rules.dive and store.top() == 0 else {"start": true, "glow": true, "bank": true}
-	_hint("start", "跳下去踩怪物！" if rules.stomp else "跟著寶石跳下去！")
+	hints = {} if (rules.dive or rules.build) and store.top() == 0 else {"start": true, "glow": true, "bank": true}
+	_hint("start", "吃寶石升級！" if rules.build else "跳下去踩怪物！" if rules.stomp else "跟著寶石跳下去！")
 	var gift := Outfits.start_power(store.worn, run_seed)
 	if rules.stomp and gift != Outfits.NO_POWER:
 		lbl_pickup.text = "開局帶「%s」！" % PowerArt.title(gift)
@@ -507,6 +645,8 @@ func _die() -> void:
 	sprite.modulate = Color.WHITE
 	sprite.visible = true
 	lbl_pickup.text = ""
+	pick_page.close()
+	resume_left = 0
 	banner_t = 0.0   # 里程碑字還在就死掉時要收掉，不然會疊在結算字上
 	lbl_banner.text = ""
 	shake = 14.0
@@ -516,6 +656,8 @@ func _die() -> void:
 	_burst(pos - Vector2(0, BODY_H / 2), C_HURT, 12, 240.0, 0.0)
 	if rules.dive:
 		_finish_dive()
+	elif rules.build:
+		_finish_build()
 	elif start_floor == 1:
 		result = ach.finish(rules, store)
 		store.ad_rounds += 1
@@ -543,6 +685,23 @@ func _finish_dive() -> void:
 			store.dive_best = maxi(old, rules.score)
 		store.earn(result.gems)
 		result.earned = result.gems     # 目標卡用：這局拿了幾顆、拿完有幾顆
+		result.wallet = store.gems
+		store.totals.games += 1        # 廣告看總局數
+		store.ad_rounds += 1
+		store.save()
+
+## 寶石升級只記自己的最高樓層，寶石存進錢包；不動原本玩法的紀錄，也不給成就
+func _finish_build() -> void:
+	var old: int = store.build_best
+	var f: int = rules.floor_count()
+	var count: bool = start_floor == 1
+	result = {"build": true, "floor": f, "old_best": old, "record": count and f > old, "kills": rules.kills, "items": rules.items_got,
+		"seconds": rules.tick / 60, "death": rules.death, "got": [], "level": rules.level, "skills": Array(rules.skills),
+		"full": rules.full.duplicate(), "gems": rules.gems}
+	if count:
+		store.build_best = maxi(old, f)
+		store.earn(rules.gems)
+		result.earned = rules.gems      # 目標卡用：這局拿了幾顆、拿完有幾顆
 		result.wallet = store.gems
 		store.totals.games += 1        # 廣告看總局數
 		store.ad_rounds += 1
@@ -586,7 +745,7 @@ func _show_result(allow_banner: bool) -> void:
 	var h := ads.banner_height(result) if allow_banner and start_floor == 1 else 0.0
 	if not result_page.fits_banner(h):
 		h = 0.0
-	result_page.show_run(result, store, DEATH_TEXT.get(rules.death, ""), h)
+	result_page.show_run(result, store, EATEN_TEXT if rules.build and rules.death == Rules.Death.CEILING else DEATH_TEXT.get(rules.death, ""), h)
 	_update_banner()
 
 ## 橫幅只在結算頁，打開成就頁時先收起來
@@ -621,13 +780,22 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			touches[event.index] = event.position.x
-			_on_tap(event.position)
+			if pick_page.visible:
+				pick_page.press(event.index, event.position)
+			else:
+				_on_tap(event.position)
 		else:
 			touches.erase(event.index)
+			if pick_page.visible:
+				_choose(pick_page.release(event.index, event.position))
 	elif event is InputEventScreenDrag:
 		touches[event.index] = event.position.x
+		if pick_page.visible:
+			pick_page.drag(event.index, event.position)
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode in [KEY_SPACE, KEY_ENTER]:
+		if pick_page.visible and event.keycode in [KEY_1, KEY_2, KEY_3]:
+			_choose(pick_page.key(event.keycode - KEY_1))
+		elif event.keycode in [KEY_SPACE, KEY_ENTER]:
 			if state == State.DEAD and result_page.visible and not _page_open():
 				_start_game()
 			elif state == State.TITLE and not _page_open():
@@ -743,6 +911,16 @@ func _move_dir() -> float:
 func _physics_process(_delta: float) -> void:
 	if state != State.PLAYING:
 		return
+	if rules.choosing():             # 升級了：整局停住等選卡（規則的 step() 這時候也不會動）
+		pick_wait += 1
+		if not pick_page.visible and pick_wait >= PICK_DELAY:
+			_open_pick()
+		return
+	pick_wait = 0
+	if resume_left > 0:              # 剛選完：牌退場完、畫面亮回來，先停一下再動
+		if not pick_page.visible:
+			resume_left -= 1
+		return
 	var action: int
 	if autotest:
 		action = 0 if auto_idle else bot.act(rules)
@@ -754,6 +932,9 @@ func _physics_process(_delta: float) -> void:
 		elif d > 0.0:
 			action = Rules.Action.RIGHT
 	cur_action = action
+	for f in rules.fly:              # 飛到嘴裡那一拍 fly 就清掉了，先記下是從哪裡進去的
+		if f.t + 1 >= f.total:
+			eat_x = _fly_goal(f).x
 	var old_cam := rules.camera_y
 	rules.step(action)
 	var dy: float = (rules.camera_y - old_cam) / SUB
@@ -761,6 +942,9 @@ func _physics_process(_delta: float) -> void:
 	for pt in particles:
 		if pt.world:
 			pt.p.y -= dy
+	for w in pops:                   # 黏在東西上的字跟著畫面捲
+		if w.get("stick", false):
+			w.p.y -= dy
 	audio.slow(rules.clock_left > 0)
 	if rules.dive:
 		_track_ghosts()
@@ -790,6 +974,9 @@ func _handle_events() -> void:
 			"break":
 				audio.play("break")
 			"hurt":
+				if p == Rules.Death.CEILING:
+					beast.bite(false)
+					word = {}
 				if rules.is_over():      # 最後一條命：聲音和碎屑由 _die 處理
 					continue
 				shake = 12.0
@@ -800,10 +987,31 @@ func _handle_events() -> void:
 				if p != Rules.Death.BOTTOM:
 					_burst(_player_screen() - Vector2(0, BODY_H / 2), C_HURT, 12, 240.0, 0.0)
 			"gem":
-				gem_run = gem_run + 1 if gem_run_t > 0.0 else 0
-				gem_run_t = 0.8
-				audio.play("gem", pow(2.0, mini(gem_run, 12) / 12.0))
+				_gem_sound()
 				_burst(Vector2(_sx(lv.gem_x[p]), _sy(lv.gem_y(p))), C_GEM, 4, 160.0, 0.0)
+				if rules.build:            # [事件, 寶石編號, 顆數]
+					_gem_fx(p, e[2])
+			"drop":                    # [事件, 顆數, x, y]：怪物或尖刺掉的，從那裡噴出來再飛進經驗條
+				_gem_sound()
+				_drop_fx(p, Vector2(_sx(e[2]), _sy(e[3])))
+			"levelup":
+				xp_flash = 0.8
+				audio.play("milestone")
+				_burst(_xp_bar().get_center(), C_SPRING, 14, 240.0, 0.0, PX * 2)
+			"skill":                   # [事件, 能力, 幾級]：選卡選到的
+				_skill_fx(p, e[2], "full" in names)
+			"full":
+				_full_fx(p)
+			"hold":                    # [事件, 還剩幾拍, 原因]：大嘴停住，嘴下面有一條倒數。聲音看是怎麼停的
+				hold_total = p
+			"soft":                    # 被咬到但不痛：牠沒牙，或咬到皇冠換牠痛
+				beast.bite(p == Rules.Soft.CROWN)
+				audio.play("save")
+				shake = maxf(shake, 9.0)
+				_say("扎到牠了！" if p == Rules.Soft.CROWN else "軟軟的，不痛！", C_SPRING)
+			"scoop", "eat", "spit", "burp", "sleep", "spiked", "stab", "tooth", "lodge", "squash", "tooth_land", "tooth_gone", "crown", "refill", \
+					"gums", "regrow", "cast", "shatter", "shatter_mob", "shatter_spike", "bored", "back":
+				_mouth_fx(e, names)
 			"life":
 				if not (rules.stomp and "power" in names):     # 能力的聲音優先
 					audio.play("milestone")
@@ -827,6 +1035,9 @@ func _handle_events() -> void:
 					audio.play("kick", 1.2)
 					if rules.chain > chain_seen:     # 「踩碎尖刺」能力踩的不算隻數，沒有音階
 						audio.note(rules.chain)
+				elif rules.build:
+					audio.play("crack")
+					audio.play("kick", 1.2)
 				else:
 					audio.play("break")
 					audio.play("stomp", 1.2)
@@ -834,6 +1045,8 @@ func _handle_events() -> void:
 				if rules.stomp:
 					smash_t = 0.5      # 跟著頭走，不會跟隻數疊在一起
 					smash_text = "踩碎！"
+				elif rules.build:
+					_pop("踩碎！")
 				else:
 					_pop("撞碎！×%d" % rules.mult())
 				_spike_debris(p)
@@ -927,6 +1140,217 @@ func _power_fx(p: int, id: int, level: int, life: bool) -> void:
 		lbl_pickup.text += "\n能力帶滿了，之後只會升級"
 		pickup_t = 3.2
 
+## 連續吃寶石，音越來越高
+func _gem_sound() -> void:
+	gem_run = gem_run + 1 if gem_run_t > 0.0 else 0
+	gem_run_t = 0.8
+	audio.play("gem", pow(2.0, mini(gem_run, 12) / 12.0))
+
+## 寶石升級：吃到的寶石飛進經驗條。「寶石飛來」從遠處來的先飛到公主身上（規則是直接入帳，飛過來是畫面演的）
+func _gem_fx(id: int, n: int) -> void:
+	var lv: Levels = rules.levels
+	var at := Vector2(_sx(lv.gem_x[id]), _sy(lv.gem_y(id)))
+	var far: bool = at.distance_to(_player_screen() - Vector2(0, BODY_H / 2)) > 66.0
+	for i in mini(n, LOOT_MAX):
+		loot.append({"p": at, "v": Vector2.ZERO, "t": LOOT_FLY - 0.03 * i, "via": far})
+	if lv.gem_value(id) > 1:         # 大顆的：多一圈白光
+		_burst(at, C_WHITE, 10, 260.0, 0.0, PX * 2)
+		rings.append({"x": lv.gem_x[id], "y": lv.gem_y(id), "r": 66.0, "t": 0.0})
+	if n > 1:
+		_pop_beside("+%d" % n, at, C_GEM)
+
+## 怪物或尖刺掉寶石：從 at 噴出來，再飛進經驗條
+func _drop_fx(n: int, at: Vector2) -> void:
+	for i in mini(n, LOOT_MAX):
+		loot.append({"p": at, "v": Vector2(randf_range(-240, 240), randf_range(-560, -320)), "t": -0.03 * i})
+	if n > 1:
+		_pop_beside("+%d" % n, at, C_GEM)
+
+## 對付大嘴的事件：短字、碎屑、震動、聲音。樣子照 prototypes/flows/view.js 的 react()
+func _mouth_fx(e: Array, names: Array) -> void:
+	var lv: Levels = rules.levels
+	var p: int = e[1]
+	var me := _player_screen() - Vector2(0, BODY_H / 2)
+	var mouth := Vector2(eat_x, _beast_tip() - 18.0)
+	match e[0]:
+		"scoop":                       # [x, y, 顆數]
+			_gem_sound()
+			var at := Vector2(_sx(p), _sy(e[2]))
+			_burst(at, C_GEM, 4, 160.0, 0.0)
+			loot.append({"p": at, "v": Vector2.ZERO, "t": LOOT_FLY})
+		"eat":                         # [算幾隻, 有沒有插著刺, 連著第幾隻]
+			beast.eat(eat_x, e[2] == 1)
+			audio.play("kick", 0.75 if e[2] == 1 else 0.9)
+			for col in [C_MOB, C_HURT, C_SPRING]:
+				_burst(mouth, col, 4, 240.0, 600.0, PX * 2)
+			if e[2] == 1:
+				_say("噎到了！", C_MOB, false, eat_x)
+			elif p > 1:
+				_say("一隻算 %d 隻！" % p, C_ICE, false, eat_x)
+			elif e[3] > 1 and rules.skills[Rules.Skill.MUNCH] > 0:
+				_say("連吃 %d 隻！" % e[3], C_FEED, false, eat_x)
+				audio.note(e[3])
+			else:
+				_say("好吃！", C_FEED, false, eat_x)
+		"spit":
+			_burst(mouth, C_GEM, 8, 280.0, 600.0, PX * 2)
+			audio.play("bank_1")
+		"burp":
+			beast.burp()
+			audio.play("spring", 0.55)
+			_jolt(15.0)
+			_say("嗝～～", C_FEED, true)
+			for i in 3:
+				rings.append({"x": Levels.WORLD_W / 2, "y": rules.camera_y + 40 * 16, "r": 200.0 + i * 90.0, "t": -0.1 * i, "col": C_FEED})
+		"sleep":
+			audio.play("rest")
+			if not "full" in names:        # 集滿當場睡的那一次，字讓給集滿
+				_say("吃撐睡著了", C_SPRING, true, W / 2, 1.6)
+		"spiked":                      # [層, x, y]
+			_pop_at("插上去！", Vector2(_sx(lv.mob_x(p, rules.tick)), _sy(lv.mob_y[p]) - 60.0), C_MOB)
+		"stab":
+			beast.stab()
+			audio.play("kick", 1.3)
+			_jolt(12.0)
+			_say(OUCH[randi() % OUCH.size()], C_MOB, false, eat_x)
+			_burst(mouth, C_WHITE, 8, 360.0, 0.0, PX * 2)
+			_burst(mouth, C_HURT, 6, 300.0, 0.0, PX * 2)
+		"tooth":
+			_burst(Vector2(clampf(me.x, 90.0, W - 90.0), mouth.y), C_WHITE, 5, 270.0, 900.0, PX * 3)
+			if rules.skills[Rules.Skill.TOOTH] > 0:
+				audio.play("break", 1.3)
+		"lodge":
+			var o := rules.tooth_at(p)
+			if not o.is_empty():
+				var at := Vector2(_sx(o.x), _sy(o.y))
+				_burst(at, C_WHITE, 8, 180.0, 600.0, PX * 2)
+				if _once("lodge", 6.0):
+					_pop_at("可以站！", at - Vector2(0, 33.0), C_WHITE)
+					pops[-1].stick = true
+			audio.play("kick", 0.6)
+		"squash":
+			audio.play("stomp")
+			_stomp_fx(p)
+		"tooth_land":
+			audio.play("land")
+			_burst(_player_screen(), C_WHITE, 6, 120.0, 300.0)
+		"tooth_gone":
+			audio.play("break")
+			_burst(_player_screen(), C_DUST, 12, 200.0, 900.0, PX * 2)
+		"crown":
+			audio.play("helmet")
+			_pop("皇冠補好了", C_SPRING)
+		"refill":
+			audio.play("boots")
+			_pop("碎刺 +1", C_WHITE)
+		"gums":                        # 集滿才有，字和聲音由 _full_fx 處理
+			for x in range(90, int(W) - 60, 90):
+				_burst(Vector2(x, mouth.y), C_WHITE, 4, 300.0, 900.0, PX * 3)
+		"regrow":
+			beast.gum = false
+			beast.teeth = rules.teeth
+			beast.regrow()
+			audio.play("lost")
+			_say("牙齒長回來了！", C_LOST, false, W / 2, 1.4)
+		"cast":
+			audio.play("clock")
+			_flash()
+			for col in [C_ICE, C_WHITE, C_ITEM]:
+				_burst(Vector2(W / 2, mouth.y), col, 12, 520.0, 0.0, PX * 2)
+			if not "full" in names:
+				_say("結冰！", C_ICE, true)
+		"shatter":
+			beast.boom()
+			audio.play("blast")
+			audio.play("crack")
+			_jolt(18.0)
+			_say("炸開！", C_ICE, true)
+			for x in range(90, int(W), 135):
+				for col in [C_ICE, C_WHITE, C_ITEM]:
+					_burst(Vector2(x, mouth.y), col, 5, 560.0, 780.0, PX * 2)
+		"shatter_mob":
+			var at := Vector2(_sx(lv.mob_x(p, rules.tick)), _sy(lv.mob_y[p]) - 30.0)
+			_burst(at, C_ICE, 8, 300.0, 700.0, PX * 2)
+			_burst(at, C_WHITE, 5, 240.0, 700.0, PX * 2)
+		"shatter_spike":
+			for x in range(lv.plat_left[p] + TILE_W / 2, lv.plat_right[p], TILE_W):
+				_burst(Vector2(_sx(x), _plat_y(p) + 9.0), C_ICE if x / TILE_W % 2 == 0 else C_WHITE, 4, 360.0, 1000.0, PX * 2)
+		"bored":
+			if _once("bored", 5.0):
+				beast.bored()
+				audio.play("lost")
+				_say("牠不上當了！", C_LOST, false, W / 2, 1.2)
+		"back":
+			back_t = 0.45
+			for n in names:
+				back_wait = maxf(back_wait, BACK_WAIT.get(n, 0.0))
+
+## 大嘴旁邊的字，一次只有一句：大字還在的時候，小字不蓋掉它
+func _say(text: String, col: Color, big: bool = false, x: float = W / 2, life: float = WORD_TIME) -> void:
+	if not word.is_empty() and word.big and not big and word.t < word.life * 0.7:
+		return
+	word = {"text": text, "col": col, "big": big, "x": x, "t": 0.0, "life": life}
+
+## 這句話 gap 秒內講過就不要再講
+func _once(key: String, gap: float) -> bool:
+	if said.has(key) and anim_t - said[key] < gap:
+		return false
+	said[key] = anim_t
+	return true
+
+func _jolt(power: float) -> void:
+	if not calm:
+		shake = maxf(shake, power)
+
+func _flash() -> void:
+	flash_t = 0.0 if calm else FLASH_TIME
+
+## 選卡選到一個能力：名字加一行效果。這張卡順便集滿的話，字讓給集滿（_full_fx）
+func _skill_fx(id: int, level: int, full_now: bool) -> void:
+	var flow := Rules.flow_of(id)
+	audio.play("power_max" if level == Rules.max_level(id) or full_now else "power")
+	_burst(_player_screen() - Vector2(0, BODY_H / 2), SkillArt.FLOW_COLS[flow] if flow >= 0 else C_HURT if id == Rules.Skill.HEART else C_GEM, 14, 280.0, 0.0, PX * 2)
+	if full_now:
+		return
+	lbl_pickup.text = SkillArt.got_text(id, level)
+	pickup_t = 2.4
+	if Rules.is_combo(id):
+		_show_banner("合體！")
+		_flash()
+
+## 一派三個都拿到了：大字、兩行說明、金色的圈和碎片
+func _full_fx(flow: int) -> void:
+	_show_banner("%s集滿！" % SkillArt.FLOW_NAMES[flow], C_SPRING)
+	banner_t = 3.0
+	lbl_pickup.text = "%s的三個能力都拿到了！\n%s" % [SkillArt.FLOW_NAMES[flow], SkillArt.full_effect(flow)]
+	pickup_t = 3.2
+	audio.play("record")
+	_jolt(10.0)
+	_flash()
+	word = {}
+	var mid := _player_screen() - Vector2(0, BODY_H / 2)
+	_burst(mid, C_SPRING, 24, 420.0, 0.0, PX * 2)
+	_burst(mid, SkillArt.FLOW_COLS[flow], 16, 300.0, 0.0, PX * 3)
+	for r in [70.0, 130.0, 190.0]:
+		rings.append({"x": rules.x, "y": rules.feet - Rules.BODY_H / 2, "r": r, "t": 0.0})
+
+## 升級了：開選卡畫面。上面的愛心、經驗條、手上的能力留著看
+func _open_pick() -> void:
+	pick_page.show_offers(rules, _hud_bottom())
+	auto_pick_at = auto_t + 0.7
+
+## 選第 i 張卡（-1 是沒選到）。choose() 之後 events 放的是選卡發生的事，要自己讀一次
+func _choose(i: int) -> void:
+	if i < 0 or not rules.choosing() or not pick_page.is_open():
+		return
+	rules.choose(i)
+	_handle_events()
+	pick_page.leave(i, rules.choosing())
+	if rules.choosing():             # 一次升好幾級：牌退場完，_physics_process 馬上再開下一次
+		pick_wait = PICK_DELAY
+	else:
+		resume_left = RESUME_TICKS
+
 func _hint(key: String, text: String) -> void:
 	if not hints.has(key):
 		hints[key] = true
@@ -934,7 +1358,20 @@ func _hint(key: String, text: String) -> void:
 		pickup_t = 2.0
 
 func _pop(text: String, col: Color = C_SPRING) -> void:
-	pops.append({"text": text, "p": _player_screen() - Vector2(0, BODY_H + 60.0), "t": 0.0, "col": col})
+	_pop_at(text, _player_screen() - Vector2(0, BODY_H + 60.0), col)
+
+## 字寫在 at 的旁邊（靠畫面中間那一側）：吃寶石、踩怪那一下公主就在那裡，寫在正上方會被她擋住
+func _pop_beside(text: String, at: Vector2, col: Color) -> void:
+	var half := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x / 2.0 + 33.0
+	_pop_at(text, at + Vector2(-half if at.x > W / 2 else half, 9.0), col)
+
+func _pop_at(text: String, at: Vector2, col: Color = C_SPRING) -> void:
+	if rules.build:                  # 同一下跳好幾句：往上疊，不要印在一起
+		for i in 4:
+			if not pops.any(func(w): return absf(w.p.x - at.x) < 150.0 and absf(w.p.y - at.y) < 39.0):
+				break
+			at.y -= 42.0
+	pops.append({"text": text, "p": at, "t": 0.0, "col": col})
 
 ## 落地領獎：加分字，寶石一顆一顆噴出來再飛進左上角
 func _bank_fx(points: int, count: int) -> void:
@@ -962,8 +1399,9 @@ func _track_ghosts() -> void:
 func _stomp_fx(k: int) -> void:
 	var lv: Levels = rules.levels
 	var x: int = lv.mob_x(k, rules.tick)
-	corpses.append({"tex": mob_tex[lv.mob_kind[k]].dead, "x": x, "y": lv.mob_y[k], "t": 0.0,
-		"flip": lv.mob_dir(k, rules.tick) < 0, "fall": lv.mob_kind[k] == Levels.Mob.BAT})
+	if not (rules.build and rules.skills[Rules.Skill.LUNCH] > 0):     # 有小怪便當的時候，整隻飛去嘴裡了
+		corpses.append({"tex": mob_tex[lv.mob_kind[k]].dead, "x": x, "y": lv.mob_y[k], "t": 0.0,
+			"flip": lv.mob_dir(k, rules.tick) < 0, "fall": lv.mob_kind[k] == Levels.Mob.BAT})
 	_burst(Vector2(_sx(x), _sy(lv.mob_y[k]) - 12.0), C_MOB, 10, 220.0, 700.0, PX * 2)
 
 func _update_floor() -> void:
@@ -1009,9 +1447,48 @@ func _process(delta: float) -> void:
 	for p in spring_t:
 		spring_t[p] += delta
 	_update_effects(delta)
+	if mouth_on:
+		_update_beast(delta)
+		_place_pickup()                # 多了魔力那幾條，提示就往下讓
+	_update_crown()
 	_update_tiles()
 	lbl_floor.visible = not result_page.visible
 	queue_redraw()
+
+## 牙尖的 y：規則的受傷線。往下對齊像素格，看起來一定是先碰到牙齒才扣血
+func _mouth_y() -> float:
+	return ceilf((ceiling_y + (rules.ceil_y + Rules.CEIL_HIT - rules.camera_y) / SUB) / PX) * PX
+
+func _update_beast(delta: float) -> void:
+	var me := pos if state == State.DEAD else _player_screen()
+	beast.look = me - Vector2(0, BODY_H / 2)
+	beast.gap = me.y - BODY_H - _mouth_y()
+	beast.why = WHY_FACE[rules.hold_why] if rules.hold_left > 0 else ""
+	beast.teeth = rules.teeth
+	beast.gum = rules.gum_left > 0
+	beast.stuffed = rules.stuffed
+	var far := rules.up / SUB
+	back_wait = maxf(0.0, back_wait - delta)
+	if far <= up_show:
+		up_show = far
+	elif back_wait <= 0.0:
+		up_show = move_toward(up_show, far, BACK_SPEED * delta)
+	if back_wait <= 0.0:
+		back_t = maxf(0.0, back_t - delta)
+	beast.still = state != State.PLAYING or rules.choosing() or resume_left > 0
+	beast.step(delta)
+
+## 大嘴現在畫在哪裡。往上退的時候比規則晚一點點到，才看得出是退上去的；追回來就跟規則一樣
+func _beast_tip() -> float:
+	return _snap(_mouth_y() + rules.up / SUB - up_show)
+
+## 刺刺皇冠：蓋在公主原本的皇冠上，跟著她閃
+func _update_crown() -> void:
+	crown_pic.visible = state == State.PLAYING and rules.crown > 0 and sprite.visible
+	if crown_pic.visible:
+		crown_pic.texture = prop_tex["thorns_%d" % mini(rules.crown, 2)]
+		crown_pic.flip_h = sprite.flip_h
+		crown_pic.position = sprite.position + Vector2(-18.0 if sprite.flip_h else -21.0, -36.0 - crown_pic.texture.get_height() * PX)
 
 func _update_effects(delta: float) -> void:
 	# 大字提示淡出
@@ -1024,22 +1501,40 @@ func _update_effects(delta: float) -> void:
 	heart_t = maxf(0.0, heart_t - delta)
 	gem_run_t = maxf(0.0, gem_run_t - delta)
 	smash_t = maxf(0.0, smash_t - delta)
+	xp_flash = maxf(0.0, xp_flash - delta)
+	xp_tick = maxf(0.0, xp_tick - delta)
+	flash_t = maxf(0.0, flash_t - delta)
+	flash.visible = flash_t > 0.0 and state == State.PLAYING
+	flash.size = Vector2(W, H)
+	if not word.is_empty():
+		word.t += delta
+		if word.t >= word.life:
+			word = {}
 	for w in pops:
 		w.t += delta
-		w.p.y -= 90.0 * delta
+		w.p.y -= (24.0 if w.get("stick", false) else 90.0) * delta
 	pops = pops.filter(func(w): return w.t < 0.7)
 	for g in loot:
 		g.t += delta
-		if g.t > LOOT_FLY:
-			g.p = g.p.move_toward(_gem_icon() + Vector2(12, 24), 1500.0 * delta)
+		if g.get("via", false):      # 磁鐵吸到的：先飛到公主身上，再飛進經驗條
+			var me := _player_screen() - Vector2(0, BODY_H / 2 - 12.0)
+			g.p = g.p.move_toward(me, 1300.0 * delta)
+			g.via = g.p.distance_to(me) > 9.0
+		elif g.t > LOOT_FLY:
+			g.p = g.p.move_toward(_loot_goal(), 1500.0 * delta)
 		elif g.t > 0.0:
 			g.v.y += 1500.0 * delta
 			g.p += g.v * delta
 	for r in rings:
 		r.t += delta
 	rings = rings.filter(func(r): return r.t < RING_TIME)
-	loot = loot.filter(func(g): return g.t < LOOT_FLY or g.p.distance_to(_gem_icon() + Vector2(12, 24)) > 6.0)
-	lbl_pickup.visible = pickup_t > 0.0 and state == State.PLAYING
+	var flying := loot.size()
+	loot = loot.filter(func(g): return g.get("via", false) or g.t < LOOT_FLY or g.p.distance_to(_loot_goal()) > 6.0)
+	if rules.build and loot.size() < flying:      # 飛到了：經驗條亮一下
+		xp_tick = 0.1
+	lbl_pickup.visible = pickup_t > 0.0 and state == State.PLAYING and not pick_page.visible
+	if pick_page.visible:
+		lbl_banner.visible = false
 	for c in corpses:
 		c.t += delta
 	corpses = corpses.filter(func(c): return c.t < CORPSE_TIME)
@@ -1090,7 +1585,8 @@ func _burst(at: Vector2, col: Color, n: int, speed: float, grav: float, size: fl
 		particles.append({"p": at, "v": v, "g": grav, "life": randf_range(0.3, 0.6), "max": 0.6,
 			"col": col, "size": size, "kind": "burst", "world": true, "seed": 0.0})
 
-func _show_banner(text: String) -> void:
+func _show_banner(text: String, col: Color = C_WHITE) -> void:
+	lbl_banner.add_theme_color_override("font_color", col)
 	lbl_banner.text = text
 	banner_t = 2.0
 
@@ -1102,7 +1598,7 @@ func _update_sprite() -> void:
 		facing = 1
 	sprite.flip_h = facing < 0
 	var want := "fall"
-	if rules.on_plat >= 0:
+	if rules.standing():
 		want = "run" if cur_action != Rules.Action.NONE else "idle"
 	elif rules.vy < 0:
 		want = "bounce"          # 被彈簧彈起來、還在往上
@@ -1154,6 +1650,8 @@ func _update_tiles() -> void:
 		return
 	stair_layer.position = Vector2(0, _snap(ceiling_y - rules.camera_y / SUB))
 	bg_root.position = Vector2(0, _snap(ceiling_y - fposmod(total_scroll * THEMES[theme_idx].bg_speed, BG_ROWS * TILE)))
+	if mouth_on and bg_root.position.y > ceiling_y - BeastArt.JAW_H:      # 牙縫後面也要有背景
+		bg_root.position.y -= BG_ROWS * TILE
 	stair_layer.clear()
 	var src := theme_idx
 	var lv: Levels = rules.levels
@@ -1166,8 +1664,8 @@ func _update_tiles() -> void:
 		var row: int = lv.level_y(k) / TILE_W
 		for p in range(lv.plat_first[k], lv.plat_first[k] + lv.plat_count[k]):
 			_put_platform(p, row, src)
-	var r0: int = floori(rules.camera_y / float(TILE_W)) - 1
-	for r in range(r0, r0 + int(H / TILE) + 3):
+	var r0: int = floori(rules.camera_y / float(TILE_W)) - 1 - (ceili(ceiling_y / TILE) if mouth_on else 0)      # 怪獸兩邊的牆要一路到畫面頂
+	for r in range(r0, r0 + int(H / TILE) + 4):
 		var v := posmod(r, 2)
 		stair_layer.set_cell(Vector2i(0, r), src, _v2(lay.wall_left[v]))
 		stair_layer.set_cell(Vector2i(29, r), src, _v2(lay.wall_right[v]))
@@ -1247,10 +1745,14 @@ func _draw_mobs_and_items() -> void:
 			var tex: Texture2D = item_tex[ik]
 			var bob := PX if int(anim_t * 3.0 + k) % 2 == 0 else 0.0   # 一上一下，跟平台分得開
 			_sprite_at(tex, Vector2(_sx(lv.item_x[k]), _sy(lv.item_y[k]) + tex.get_height() * PX / 2 + bob), false)
-		for id in ([k * 2, k * 2 + 1] if rules.dive else []):
+		for id in ([k * 2, k * 2 + 1] if rules.dive or rules.build else []):
 			if lv.gem_x[id] >= 0 and not rules.gem_taken.has(id):
 				var shine := int(anim_t * 6.0 + id) % 8 == 0
-				_sprite_at(gem_tex[1 if shine else 0], Vector2(_sx(lv.gem_x[id]), _sy(lv.gem_y(id)) + 12.0), false)
+				if lv.gem_value(id) > 1:      # 值 3 顆的：大一圈，閃得比較勤
+					shine = int(anim_t * 6.0 + id) % 4 == 0
+					_sprite_at(gem_big_tex[1 if shine else 0], Vector2(_sx(lv.gem_x[id]), _sy(lv.gem_y(id)) + 18.0), false)
+				else:
+					_sprite_at(gem_tex[1 if shine else 0], Vector2(_sx(lv.gem_x[id]), _sy(lv.gem_y(id)) + 12.0), false)
 		if rules.stomp and lv.is_rest(k) and not rules.picked.has(k):
 			_draw_offers(k)
 	for c in corpses:
@@ -1275,12 +1777,14 @@ func _draw_offers(k: int) -> void:
 ## 往外擴的方塊圈
 func _draw_rings() -> void:
 	for r in rings:
+		if r.t < 0.0:
+			continue
 		var share: float = r.t / RING_TIME
 		var at := Vector2(_sx(r.x), _sy(r.y))
 		var size := PX * (4 - int(share * 3.0))
 		for i in 20:
 			var p: Vector2 = (at + Vector2.from_angle(TAU * i / 20.0) * r.r * (0.3 + 0.7 * share)).snapped(Vector2(PX, PX))
-			draw_rect(Rect2(p - Vector2(size, size) / 2, Vector2(size, size)).abs(), RING_COLS[mini(int(share * 3.0), 2)])
+			draw_rect(Rect2(p - Vector2(size, size) / 2, Vector2(size, size)).abs(), r.get("col", RING_COLS[mini(int(share * 3.0), 2)]))
 
 ## 手上的能力：愛心下面一排，圖示下面是等級點。有次數的能力點數是剩幾次，用完整個變暗。回傳道具從哪裡接著排
 func _draw_powers(y: float) -> float:
@@ -1299,6 +1803,257 @@ func _draw_powers(y: float) -> float:
 		x += 60.0
 	return x
 
+## 寶石升級：手上的能力，愛心下面一排，照派別排（餵食、扎嘴、魔法、合體）。圖示下面是等級點，顏色是哪一派；
+## 集滿的那一派圖示外面多一圈金框。尖刺回敬和刺刺皇冠旁邊的數字是還剩幾次、幾頂，沒有了圖示變暗。
+## 回傳道具從哪裡接著排
+func _draw_skills(y: float) -> float:
+	var x := TILE + 15.0
+	var step := _skill_step()
+	for id in Rules.SKILL_COUNT:
+		var lv: int = rules.skills[id]
+		if lv == 0:
+			continue
+		var flow := Rules.flow_of(id)
+		var count := -1                    # 旁邊要寫的數字，-1 是不寫
+		if id == Rules.Skill.SHARD:
+			count = rules.crush_left
+		elif id == Rules.Skill.CROWN:
+			count = rules.crown
+		draw_texture_rect(skill_tex[id][1 if count == 0 else 0], Rect2(x, y, 36, 36), false)
+		if flow >= 0 and rules.full[flow]:
+			_frame(Rect2(x - 6.0, y - 6.0, 48, 48), C_SPRING)
+		if flow >= 0:
+			SkillArt.pips(self, Vector2(x + 18.0, y + 45.0), Rules.max_level(id), lv, SkillArt.FLOW_COLS[flow])
+		else:
+			SkillArt.combo_pips(self, Vector2(x + 18.0, y + 45.0), id)
+		x += step
+		if count >= 0:
+			_outlined(str(count), Vector2(x + 54.0 - step, y + 30.0), C_WHITE if count > 0 else C_DIM)
+			x += 24.0
+	return x
+
+## 一個能力占多寬：全部都拿到也要排得下一行，數字的位置另外留
+func _skill_step() -> float:
+	return 54.0 if Array(rules.skills).filter(func(v): return v > 0).size() <= 9 else 48.0
+
+## 能力列畫到哪裡為止
+func _skills_end() -> float:
+	var have := Array(rules.skills).filter(func(v): return v > 0).size()
+	var counts := int(rules.skills[Rules.Skill.SHARD] > 0) + int(rules.skills[Rules.Skill.CROWN] > 0)
+	return TILE + 15.0 + have * _skill_step() + counts * 24.0
+
+## 能力列下面那幾條：魔力、再餵幾隻會打嗝、再餵幾隻會睡著、牙齒還要多久長回來。
+## 一條是 {name, col, share: 填到哪, cells: 幾格, blink, row, x}，由左往右排，放不下換行。會突然出現的「沒牙」排最後，其他的才不會跳位置
+func _gauges() -> Array:
+	var out := []
+	if rules == null or not rules.build:
+		return out
+	var s := rules.skills
+	if s[Rules.Skill.ICE] > 0:
+		out.append({"name": "魔力", "col": C_ICE, "share": 1.0 if rules.iced() else float(rules.mana) / rules.mana_need(), "cells": rules.mana_need() / Rules.MANA_GEM, "blink": rules.iced()})
+	if s[Rules.Skill.BURP] > 0:
+		var need: int = Rules.BURP_EVERY[s[Rules.Skill.BURP]]
+		out.append({"name": "打嗝", "col": C_FEED, "share": float(rules.burp_n) / need, "cells": need, "blink": false})
+	if rules.full[Rules.Flow.FEED]:
+		out.append({"name": "吃撐", "col": C_FEED, "share": float(rules.stuffed) / Rules.SLEEP_EVERY, "cells": Rules.SLEEP_EVERY, "blink": false})
+	if rules.gum_left > 0:
+		out.append({"name": "沒牙", "col": C_SPRING, "share": float(rules.gum_left) / Rules.GUM_TICKS, "cells": 1, "blink": rules.gum_left < 120})
+	var x := TILE + 15.0
+	var row := 0
+	for g in out:
+		var w := 81.0 + _gauge_w(g) + 24.0
+		if x + w > W - TILE and x > TILE + 15.0:
+			x = TILE + 15.0
+			row += 1
+		g.x = x
+		g.row = row
+		x += w
+	return out
+
+func _gauge_w(g: Dictionary) -> float:
+	return 105.0 if g.cells == 1 else g.cells * 15.0
+
+func _draw_gauges() -> void:
+	for g in _gauges():
+		var y: float = _gauge_top() + g.row * GAUGE_H
+		_outlined(g.name, Vector2(g.x + 36.0, y + 30.0), g.col)
+		var bar := Rect2(g.x + 81.0, y + 9.0, _gauge_w(g), 18.0)
+		draw_rect(bar.grow(PX), C_BG)
+		draw_rect(bar, C_OFF)
+		var lit: Color = C_WHITE if g.blink and int(anim_t * 8.0) % 2 == 0 else g.col
+		draw_rect(Rect2(bar.position, Vector2(_snap(bar.size.x * clampf(g.share, 0.0, 1.0)), bar.size.y)), lit)
+		for i in range(1, g.cells):
+			draw_rect(Rect2(bar.position.x + i * 15.0 - PX, bar.position.y, PX, bar.size.y), C_BG)
+
+## 3 px 的空心框，線畫在 r 裡面（draw_rect 的空心框會壓在半格上，對不齊像素格）
+func _frame(r: Rect2, col: Color) -> void:
+	draw_rect(Rect2(r.position, Vector2(r.size.x, PX)), col)
+	draw_rect(Rect2(r.position.x, r.end.y - PX, r.size.x, PX), col)
+	draw_rect(Rect2(r.position, Vector2(PX, r.size.y)), col)
+	draw_rect(Rect2(r.end.x - PX, r.position.y, PX, r.size.y), col)
+
+## 經驗條的位置：愛心右邊先寫「Lv 3」，後面一條到樓層數前面
+func _xp_bar() -> Rect2:
+	var w := font.get_string_size("Lv %d" % rules.level, HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x
+	var left := _snap(TILE + 12.0 + rules.full_hp * 36.0 + 12.0 + w + 15.0)
+	return Rect2(left, _snap(ceiling_y + TILE + 21.0), XP_RIGHT - left, 12.0)
+
+## 經驗條現在填到哪裡（寶石飛過去的地方）
+func _xp_tip() -> Vector2:
+	var bar := _xp_bar()
+	return Vector2(bar.position.x + _snap(bar.size.x * minf(1.0, float(rules.xp) / rules.xp_need())), bar.position.y + 6.0)
+
+## 經驗條：一格是一顆寶石（格子太密就不畫格線）。吃到亮一下，升級整條閃
+func _draw_xp() -> void:
+	var bar := _xp_bar()
+	var need := rules.xp_need()
+	var blink: bool = xp_flash > 0.0 and int(xp_flash * 10.0) % 2 == 0
+	var s := "Lv %d" % rules.level
+	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x
+	_outlined(s, Vector2(bar.position.x - 15.0 - w / 2, bar.position.y + 18.0), C_SPRING if xp_flash > 0.0 and not blink else C_WHITE)
+	draw_rect(bar.grow(PX), C_BG)
+	draw_rect(bar, Color("333c57"))
+	var fill := bar.size.x if xp_flash > 0.0 else _xp_tip().x - bar.position.x
+	draw_rect(Rect2(bar.position, Vector2(fill, bar.size.y)), C_WHITE if blink or xp_tick > 0.0 else C_SPRING)
+	if bar.size.x / need >= 15.0:
+		for i in range(1, need):
+			draw_rect(Rect2(_snap(bar.position.x + bar.size.x * i / need), bar.position.y, PX, bar.size.y), C_BG)
+
+## 現在踩下去會碎的尖刺：蓋一層換過顏色的圖，再加往上冒的亮點
+func _draw_soft_spikes() -> void:
+	if rules.skills[Rules.Skill.SHARD] == 0 or not (rules.crush_left > 0 or rules.free_crush()):
+		return
+	var lv: Levels = rules.levels
+	var ice := rules.free_crush()
+	var tex := _spike_pic("ice" if ice else "gold")
+	var st: Dictionary = lay.stairs.spike
+	var k0: int = maxi((rules.camera_y - Levels.FIRST_Y) / Levels.GAP_Y - 1, 0)
+	var k1: int = mini(int((rules.camera_y + (H - ceiling_y) * SUB - Levels.FIRST_Y) / Levels.GAP_Y) + 2, lv.generated_count())
+	for k in range(k0, k1):
+		var p: int = lv.plat_first[k]
+		if lv.plat_kind[p] != K.SPIKE or rules.is_broken(p):
+			continue
+		var n: int = roundi((lv.plat_right[p] - lv.plat_left[p]) / float(TILE_W))
+		var at := Vector2((1 + roundi(lv.plat_left[p] / float(TILE_W))) * TILE, stair_layer.position.y + (lv.level_y(k) / TILE_W - int(st.above)) * TILE)
+		for i in n:
+			var part := 0 if i == 0 else 2 if i == n - 1 else 1
+			draw_texture_rect_region(tex, Rect2(at + Vector2(i * TILE, 0), Vector2(TILE, TILE * int(st.h))), Rect2(part * 8, 0, 8, 8 * int(st.h)))
+		for i in 4:
+			var f := fposmod(anim_t * 1.6 + i * 0.27 + p * 0.13, 1.0)
+			var spot := Vector2(at.x + fposmod(p * 41.0 + i * 47.0, n * TILE - 6.0), at.y + 3.0 - f * 27.0)
+			draw_rect(Rect2(spot.snapped(Vector2(PX, PX)), Vector2(PX * 2, PX * 2)), C_ICE if ice else C_SPRING)
+
+## 尖刺平台左端、中段、右端三格，照表換顏色。每個主題做一次就留著
+func _spike_pic(kind: String) -> Texture2D:
+	var key := "%d_%s" % [theme_idx, kind]
+	if not spike_tex.has(key):
+		var st: Dictionary = lay.stairs.spike
+		var from := _v2(st.frames[0]) * 8
+		var img := atlas_tex[theme_idx].get_image()
+		if img.is_compressed():
+			img.decompress()
+		img = img.get_region(Rect2i(from, Vector2i(24, 8 * int(st.h))))
+		var swap: Dictionary = SPIKE_ICE if kind == "ice" else SPIKE_GOLD
+		for y in img.get_height():
+			for x in img.get_width():
+				var c := img.get_pixel(x, y)
+				if c.a > 0.0 and swap.has(c.to_html(false)):
+					img.set_pixel(x, y, Color(swap[c.to_html(false)]))
+		spike_tex[key] = ImageTexture.create_from_image(img)
+	return spike_tex[key]
+
+## 牙齒平台：站的那條線是圖的第 2 列。快消失的時候跟裂開的那張輪流畫
+func _draw_teeth() -> void:
+	for o in rules.extra:
+		var n: String = "tooth_%d" % (2 if o.half >= Rules.TOOTH_HALF[2] else 1)
+		if not o.drop and o.life < TOOTH_OLD and int(o.life) / 6 % 2 == 0:
+			n += "_old"
+		var tex: Texture2D = prop_tex[n]
+		_sprite_at(tex, Vector2(_sx(o.x), _sy(o.at if o.drop else o.y) - PX + tex.get_height() * PX), false)
+
+## 掉下來還沒被吃的寶石
+func _draw_loose() -> void:
+	for g in rules.loose:
+		_sprite_at(gem_tex[1 if int(anim_t * 9.0 + g.x) % 4 == 0 else 0], Vector2(_sx(g.x), _sy(g.y) + 12.0), false)
+
+## 飛進嘴裡的東西要飛去哪裡（螢幕座標）。左右太靠牆會跑出嘴巴
+func _fly_goal(f: Dictionary) -> Vector2:
+	return Vector2(clampf(_sx(f.x), 150.0, W - 150.0), _beast_tip() - 36.0)
+
+## 飛進嘴裡的小怪、插著刺的小怪、碎片
+func _draw_fly() -> void:
+	for f in rules.fly:
+		var share: float = f.t / float(f.total)
+		var from := Vector2(_sx(f.x), _sy(f.y))
+		var at := from.lerp(_fly_goal(f), share) - Vector2(0, sin(share * PI) * 30.0)
+		if f.kind == Rules.Fly.SHARD:
+			_sprite_at(prop_tex["shards_%d" % (int(anim_t * 14.0) % 2)], at + Vector2(0, 18.0), false)
+			continue
+		var tex: Texture2D = mob_tex[f.mob].live[int(anim_t * 12.0) % 2]
+		var size := tex.get_size() * PX
+		var spot := (at - size / 2.0).snapped(Vector2(PX, PX))
+		if f.kind == Rules.Fly.MOB:    # 一路翻跟斗
+			var over: bool = int(share * 6.0) % 2 == 1
+			draw_texture_rect(tex, Rect2(spot, Vector2(size.x, -size.y if over else size.y)), false)
+			continue
+		draw_texture_rect(tex, Rect2(spot, size), false)
+		if f.t < 10:                   # 刺還在路上
+			var spike := Vector2(_sx(f.sx), _sy(f.sy)).lerp(at - Vector2(0, 21.0), f.t / 10.0)
+			_sprite_at(prop_tex["shards_%d" % (int(anim_t * 14.0) % 2)], spike + Vector2(0, 18.0), false)
+		else:
+			var head := spot.y + (PX * 3 if f.mob == Levels.Mob.BAT else 0.0)
+			_sprite_at(prop_tex.mob_spikes, Vector2(spot.x + size.x / 2.0, head + PX * 2), false)
+
+## 大嘴往上退：嘴和原本的位置中間一條一條往上刷的風。追回來的時候牙齒下面有往下的紅箭頭
+func _draw_back() -> void:
+	var tip := _beast_tip()
+	if up_show <= 0.0:
+		return
+	if back_wait > 0.0:
+		return
+	if back_t > 0.0:
+		var home := tip + up_show
+		for i in 14:
+			var x := _snap(60.0 + i * 46.0)
+			var y := _snap(home - fposmod(back_t * -900.0 + i * 67.0, maxf(up_show, 30.0)))
+			draw_rect(Rect2(x, maxf(y, 0.0), PX, 27), C_WHITE if i % 2 == 0 else C_DUST)
+	elif rules.hold_left == 0 and up_show > 36.0:
+		var y := _snap(maxf(tip, 0.0) + 9.0 + PX * (int(anim_t * 8.0) % 4))
+		for i in 5:
+			var x := _snap(W / 2 + (i - 2) * 120.0)
+			for j in 3:
+				draw_rect(Rect2(x - (9.0 - j * PX), y + j * PX, (9.0 - j * PX) * 2.0 + PX, PX), C_HURT)
+
+## 大嘴旁邊的那句話：平常寫在能力列下面，那裡有提示的時候換到大字的下面
+func _draw_word() -> void:
+	if word.is_empty() or pick_page.visible:
+		return
+	var y := _hud_bottom() + 6.0
+	if lbl_pickup.visible:
+		y = lbl_banner.position.y + (96.0 if lbl_banner.visible else 0.0)
+	var px := 72 if word.big else 36
+	var w := font.get_string_size(word.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	var hop := PX * 2 if word.t < 0.08 else 0.0
+	var at := Vector2(_snap(clampf(word.x - w / 2, TILE + 12.0, W - TILE - 12.0 - w)), _snap(y + hop) + font.get_ascent(px))
+	draw_string_outline(font, at, word.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 12, C_BG)
+	draw_string(font, at, word.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, word.col)
+
+## 寶石升級：圈、飄起來的字、飛向經驗條的寶石、選完卡的「準備！」
+func _draw_build() -> void:
+	_draw_rings()
+	_draw_word()
+	for w in pops:
+		_outlined(w.text, w.p, w.col)
+	for g in loot:
+		if g.t > 0.0:
+			_sprite_at(gem_tex[int(g.t * 12.0) % 2], g.p, false)
+	var at := _player_screen() + Vector2(0, -BODY_H - 21.0)
+	if resume_left > 0:
+		if resume_left / 6 % 2 == 0:
+			_outlined("準備！", at + Vector2(0, -9.0), C_WHITE)
+		draw_rect(Rect2(_snap(at.x - 27.0), _snap(at.y), 54, 9), C_BG)
+		draw_rect(Rect2(_snap(at.x - 24.0), _snap(at.y + 3.0), _snap(48.0 * resume_left / RESUME_TICKS), PX), C_WHITE)
+
 ## 左上角：身上有效的道具，有時限的下面加一條倒數
 ## 左上角：剩幾條命。剛掉的那顆閃幾下才變暗。只有一條命的玩法不畫
 func _draw_hearts() -> void:
@@ -1312,7 +2067,7 @@ func _draw_hearts() -> void:
 ## 身上的道具：愛心下面一排
 func _draw_active_items() -> void:
 	var y := _snap(ceiling_y + TILE + 54)
-	var x := _draw_powers(y)
+	var x := _draw_skills(y) if rules.build else _draw_powers(y)
 	for it in [[Levels.Item.HELMET, 1 if rules.helmet else 0, 0], [Levels.Item.CLOCK, rules.clock_left, Rules.CLOCK_TICKS],
 			[Levels.Item.BOOTS, rules.boots_left, Rules.BOOTS_TICKS]]:
 		if it[1] <= 0:
@@ -1380,6 +2135,10 @@ func _outlined(text: String, at: Vector2, col: Color) -> void:
 	draw_string_outline(font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, 12, C_BG)
 	draw_string(font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, col)
 
+## 領到的寶石飛去哪裡：寶石升級是經驗條的前端，其他玩法是左上角的寶石數
+func _loot_goal() -> Vector2:
+	return _xp_tip() + Vector2(0, 18.0) if rules.build else _gem_icon() + Vector2(12, 24)
+
 ## 寶石數的位置：愛心右邊；沒有愛心就靠左
 func _gem_icon() -> Vector2:
 	return Vector2(TILE + 12.0 + (rules.full_hp * 36.0 + 18.0 if rules.full_hp > 1 else 0.0), _snap(ceiling_y + TILE + 12))
@@ -1397,6 +2156,7 @@ func _draw_hitboxes() -> void:
 	var px := _sx(rules.x)
 	var feet := _sy(rules.feet)
 	draw_rect(Rect2(px - foot, feet - BODY_H, foot * 2, BODY_H), Color("f4f4f4"), false, PX)
+	draw_rect(Rect2(WALL, _sy(rules.ceil_y + Rules.CEIL_HIT), W - WALL * 2, 1), C_ITEM)      # 頭頂進到這條線就扣血
 	var k0: int = maxi((rules.camera_y - Levels.FIRST_Y) / Levels.GAP_Y, 0)
 	for k in range(k0, mini(k0 + 11, lv.generated_count())):
 		for p in range(lv.plat_first[k], lv.plat_first[k] + lv.plat_count[k]):
@@ -1411,16 +2171,24 @@ func _draw_hitboxes() -> void:
 			var ih := Rules.ITEM_HIT_H / SUB
 			draw_rect(Rect2(_sx(lv.item_x[k]) - iw, _sy(lv.item_y[k]) - ih, iw * 2, ih * 2), Color("41a6f6"), false, PX)
 
-func _draw() -> void:
-	if state != State.TITLE:
-		_draw_mobs_and_items()
-	# 粒子
+func _draw_particles() -> void:
 	# 粒子：不透明、對齊 3 px 格子、大小是 3 的倍數；壽命到就直接消失（不做半透明）
 	for pt in particles:
 		if pt.kind == "sparkle" and sin(anim_t * 8.0 + pt.seed) <= 0.0:
 			continue   # 紅白機式一閃一閃
 		var sz: float = pt.size
 		draw_rect(Rect2((pt.p - Vector2(sz, sz) / 2).snapped(Vector2(PX, PX)), Vector2(sz, sz)), pt.col)
+
+func _draw() -> void:
+	if state != State.TITLE:
+		if rules.build:
+			_draw_soft_spikes()
+			_draw_teeth()
+		_draw_mobs_and_items()
+		if rules.build:
+			_draw_loose()
+	if not mouth_on:
+		_draw_particles()
 
 	# 畫面底的深淵：死亡線以下蓋成底色
 	var dy := _snap(_death_y())
@@ -1431,17 +2199,31 @@ func _draw() -> void:
 		_draw_dive()
 	# 天花板帶＋往下的尖刺＋安全區（瀏海）底色。連續墜落玩法的天花板會自己壓下來，上面補滿磚
 	var cy := _snap(ceiling_y + (rules.ceil_y - rules.camera_y) / SUB)
-	for r in range(1, maxi(1, ceili((cy - ceiling_y) / TILE) + 1) + 1):
+	if mouth_on:                       # 嘴邊的碎屑、飛進去的小怪要畫在嘴的上面
+		_draw_back()
+		beast.draw(self, _beast_tip(), hud_top)
+		_draw_fly()
+		_draw_particles()
+	else:
+		for r in range(1, maxi(1, ceili((cy - ceiling_y) / TILE) + 1) + 1):
+			for c in 30:
+				_tile(_v2(lay.ceiling), Vector2(c * TILE, cy - TILE * r))
 		for c in 30:
-			_tile(_v2(lay.ceiling), Vector2(c * TILE, cy - TILE * r))
-	for c in 30:
-		_tile(_v2(lay.ceiling_spike), Vector2(c * TILE, cy))
-	draw_rect(Rect2(-20, -20, W + 40, ceiling_y - TILE + 20), C_BG)
+			_tile(_v2(lay.ceiling_spike), Vector2(c * TILE, cy))
+		draw_rect(Rect2(-20, -20, W + 40, ceiling_y - TILE + 20), C_BG)
+	if rules.build and rules.hold_left > 0 and state == State.PLAYING:      # 大嘴停住了：愛心上面一條往中間縮的倒數，一閃一閃，顏色看牠怎麼了
+		var w := _snap((W - TILE * 2) * rules.hold_left / float(maxi(hold_total, 1)) / 2.0) * 2.0
+		draw_rect(Rect2(W / 2 - w / 2, _snap(ceiling_y + TILE), w, PX * 2), C_WHITE if rules.hold_left / 6 % 2 == 0 else WHY_COLS[rules.hold_why])
 	if state == State.PLAYING:
 		if rules.dive:
 			_draw_gem_count()
+		elif rules.build:
+			_draw_xp()
 		_draw_hearts()
 		_draw_active_items()
+		if rules.build:
+			_draw_gauges()
+			_draw_build()
 	if show_hitbox and state != State.TITLE:
 		_draw_hitboxes()
 
@@ -1462,10 +2244,42 @@ func _autotest_step(delta: float) -> void:
 			_shot("shot_%d" % int(t))
 			print("[autotest] t=%.0f floor=%d state=%d seed=%d on_plat=%d" % [t, floor_count, state, run_seed, rules.on_plat])
 	if state == State.PLAYING:
+		if pick_page.visible and auto_picks == 0:             # 第一次選卡：發牌、翻牌、選中退場的中途各拍一張
+			for at: float in [0.06, 0.14, 0.2, 0.26]:
+				if pick_page.t >= at and not shots_done.has("deal%.2f" % at):
+					shots_done["deal%.2f" % at] = true
+					_shot("shot_pick_deal_%.2f" % at)
+					break
+		if pick_page.picked >= 0:
+			for at: float in [0.03, 0.09, 0.15, 0.22]:
+				if pick_page.leave_t >= at and not shots_done.has("leave%.2f" % at):
+					shots_done["leave%.2f" % at] = true
+					_shot("shot_pick_leave_%.2f" % at)
+					break
+		if pick_page.is_open() and auto_t >= auto_pick_at:    # 選卡畫面：先截圖再選。前幾次和有金框（會集滿）的都拍
+			var ids := rules.offers_now()
+			var gold := range(ids.size()).filter(func(i): return pick_page.completes(ids[i]))
+			var name := "shot_pick_gold_%d" % Rules.flow_of(ids[gold[0]]) if not gold.is_empty() else "shot_pick_%d" % rules.picks_made
+			if (auto_picks < 4 or not gold.is_empty()) and not shots_done.has(name):
+				shots_done[name] = true
+				_shot(name)
+			print("[autotest] pick %d: %s -> %d" % [rules.picks_made, Array(ids).map(func(id): return SkillArt.title(id)), _auto_choice()])
+			auto_picks += 1
+			_choose(_auto_choice())
 		for e in rules.events:
-			var key: String = e[0] + (str(rules.levels.item_kind[e[1]]) if e[0] == "item" else "")
-			if e[0] in ["power", "blast", "blast_mob", "boom", "save", "stomp", "item", "helmet", "slam", "smash", "life", "bank", "lost"] and not auto_events.has(key):
-				auto_events[key] = auto_t + 0.12   # 晚幾格再拍，特效才出來
+			var key: String = e[0] + (str(rules.levels.item_kind[e[1]]) if e[0] == "item" else str(e[1]) if e[0] in ["skill", "full"] else "")
+			if e[0] in ["power", "blast", "blast_mob", "boom", "save", "stomp", "item", "helmet", "slam", "smash", "life", "bank", "lost",
+					"skill", "full", "drop", "hold", "levelup", "eat", "spit", "burp", "sleep", "stab", "lodge", "tooth_land", "crown", "soft", "cast", "pull", "shatter", "spiked", "bored", "refill", "gums", "regrow", "squash", "scoop"] and not auto_events.has(key):
+				auto_events[key] = auto_t + (0.5 if e[0] == "full" else 0.12)   # 晚幾格再拍，特效才出來
+			if rules.build and e[0] == "gem" and rules.levels.gem_value(e[1]) > 1 and not auto_events.has("gem_big"):
+				auto_events.gem_big = auto_t + 0.1
+		if mouth_on:                     # 怪獸的表情：變兇、張大嘴、咬到人、咬到護盾、暈
+			var face := beast.mood()
+			var key := "mouth_" + face
+			if beast.bite_t < 0.5:
+				key = "bite" + ("_shield" if beast.blocked else "")
+			if face not in ["normal", "shut"] and not auto_events.has(key):
+				auto_events[key] = auto_t + 0.02
 		if rules.stomp and rules.levels.is_rest(rules.deepest + 3) and not auto_events.has("rest"):
 			auto_events.rest = auto_t
 		if rules.stomp and rules.on_plat >= 0 and rules.levels.is_rest(rules.on_level + 1) and not auto_events.has("pad"):
@@ -1477,14 +2291,34 @@ func _autotest_step(delta: float) -> void:
 			shots_done[key] = true
 			_shot("shot_" + key)
 			print("[autotest] %s floor=%d kills=%d items=%d" % [key, floor_count, rules.kills, rules.items_got])
-	if auto_t >= (60.0 if auto_tier != "一般" else 16.0) and state == State.PLAYING:
+	if auto_t >= (auto_secs if auto_secs > 0.0 else 60.0 if auto_tier != "一般" else 16.0) and state == State.PLAYING:
 		rules.death = Rules.Death.BOTTOM   # 測結算畫面：強制結束
 		_die()
+	if state == State.DEAD and dead_t > 0.3 and not shots_done.has("eaten"):
+		shots_done.eaten = true
+		_shot("shot_eaten")
 	if state == State.DEAD and not shots_done.has("dead") and dead_t > 4.0:
 		shots_done["dead"] = true
 		_shot("shot_dead")
 		print("[autotest] dead floor=%d cause=%d seed=%d" % [floor_count, rules.death, run_seed])
 		get_tree().quit()
+
+## 自動試玩選哪一張：--pick 指定的那一派優先（沒拿過的先拿，才集得滿），沒有那一派的卡就補血，再沒有就第一張
+func _auto_choice() -> int:
+	var want := ["feed", "stab", "magic"].find(auto_pick)
+	var ids := rules.offers_now()
+	var best := 0
+	var top := 0
+	for i in ids.size():
+		var score := 0
+		if want >= 0 and Rules.flow_of(ids[i]) == want:
+			score = 3 if rules.skills[ids[i]] == 0 else 2
+		elif want >= 0 and ids[i] == Rules.Skill.HEART:
+			score = 1
+		if score > top:
+			top = score
+			best = i
+	return best
 
 func _shot(name: String) -> void:
 	var img := get_viewport().get_texture().get_image()

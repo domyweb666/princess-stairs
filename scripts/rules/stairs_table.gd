@@ -28,6 +28,9 @@ var bank_px: PackedInt64Array = []           # 踩怪往下打：領獎時一隻
 var far_px: PackedInt64Array = []            # 踩怪往下打：天花板最多被甩開幾 px，越深跟得越緊；沒寫就是 744
 var lives: int = 3                           # 幾條命；踩怪往下打第 6 版是 1（多米 2026-12-24 要超難），第 7 版回到 3
 var gem_permille: PackedInt64Array = []      # 從這塊安全平台往下排一條寶石路線的機率；沒寫就是 0
+var build: bool = false                       # 寶石升級玩法（data/stairs_build.json）：捲動照原本玩法，平台上和旁邊放寶石，吃了升級選能力
+var plat_gem_permille: PackedInt64Array = []  # 寶石升級：這層平台上放一顆寶石的機率；沒寫就是 0
+var air_gem_permille: PackedInt64Array = []   # 寶石升級：這層平台旁邊的空中放一顆寶石的機率；沒寫就是 0
 var errors: PackedStringArray = []
 
 
@@ -49,6 +52,9 @@ func _read(d: Dictionary) -> void:
 	version = int(d.get("version", 0))
 	dive = d.get("dive", false) == true
 	stomp = dive and d.get("stomp", false) == true
+	build = d.get("build", false) == true
+	if build and dive:
+		errors.append("build 和 dive 不能同時開")
 	level_ms = _read_curve(d, "level_ms", FLOOR_LEVEL_MS, 100000)
 	plat_w_px = _read_curve(d, "plat_w_px", FLOOR_PLAT_W, CEIL_PLAT_W)
 	spike_w_px = _read_curve(d, "spike_w_px", FLOOR_PLAT_W, CEIL_SPIKE_W) if d.has("spike_w_px") else plat_w_px
@@ -57,6 +63,8 @@ func _read(d: Dictionary) -> void:
 	item_permille = _read_curve(d, "item_permille", 0, 1000) if d.has("item_permille") else PackedInt64Array([0, 0])
 	mob_speed_px = _read_curve(d, "mob_speed_px", 20, 300) if d.has("mob_speed_px") else PackedInt64Array([0, 90])
 	gem_permille = _read_curve(d, "gem_permille", 0, 1000) if d.has("gem_permille") else PackedInt64Array([0, 0])
+	plat_gem_permille = _read_curve(d, "plat_gem_permille", 0, 1000) if d.has("plat_gem_permille") else PackedInt64Array([0, 0])
+	air_gem_permille = _read_curve(d, "air_gem_permille", 0, 1000) if d.has("air_gem_permille") else PackedInt64Array([0, 0])
 	fly_permille = _read_curve(d, "fly_permille", 0, 1000) if d.has("fly_permille") else PackedInt64Array([0, 0])
 	bank_px = _read_curve(d, "bank_px", 0, 300) if d.has("bank_px") else PackedInt64Array([0, 130])
 	far_px = _read_curve(d, "far_px", 380, 744) if d.has("far_px") else PackedInt64Array([0, 744])
@@ -165,6 +173,14 @@ func get_far(level: int) -> int:
 
 func get_gem(level: int) -> int:
 	return lerp_table(gem_permille, level)
+
+
+func get_plat_gem(level: int) -> int:
+	return lerp_table(plat_gem_permille, level)
+
+
+func get_air_gem(level: int) -> int:
+	return lerp_table(air_gem_permille, level)
 
 
 func get_mob_speed(level: int) -> int:

@@ -48,6 +48,11 @@ const TRAIL_SPREAD: int = 4             # 想掉幾層從 TRAIL_MIN 起隨機加
 const TRAIL_CLEAR: int = FOOT_HALF + 12 * SUB   # 路線離平台側面多近
 const WALL_OPEN: int = 4                # 貼著牆最多幾層沒東西擋：不然一直按同一邊就能一路掉下去
 const GEM_UP: int = 80 * SUB            # 每層兩顆：一顆在平台高度，一顆在上面這麼高
+# 寶石升級玩法（table.build）：每層最多兩顆，各抽各的。平台上那顆用下面的位置（編號 k * 2 + 1），空中那顆用上面的（k * 2）
+const GEM_EDGE: int = CELL_W            # 平台上的寶石離平台邊緣至少多遠
+const AIR_GEM_NEAR: int = 40 * SUB      # 空中的寶石離平台側面最近多遠：站在平台邊緣碰不到，要走出去才吃得到
+const AIR_GEM_FAR: int = 120 * SUB      # 最遠多遠：離開平台順路飄得到
+const SPIKE_GEM: int = 3                # 尖刺平台上的是大顆，值這麼多
 const SLIME_HALF_W: int = 18 * SUB
 const SLIME_FREE: int = 3 * CELL_W      # 史萊姆只在平台一側來回走，另一側空這麼寬給人落腳和離開
 const BAT_ABOVE: int = 60 * SUB         # 蝙蝠腳底離這層平台多高：站著的人碰不到，掉下來的人會碰到
@@ -113,6 +118,11 @@ func level_y(level: int) -> int:
 
 func generated_count() -> int:
 	return plat_first.size()
+
+
+## 這一局的 seed：規則要用它抽別的東西（升級的三張卡）時拿
+func run_seed() -> int:
+	return _run_seed
 
 
 func ensure(level: int) -> void:
@@ -247,6 +257,8 @@ func _make_level(level: int) -> void:
 	plat_kind.append(kind)
 	var exit_side: int = _add_mob_and_item(level, l, r, kind)
 	gem_x.append_array([-1, -1])
+	if table.build:
+		_place_gems(level, l, r)
 	if table.dive and level >= TRAIL_MAX:
 		_plan_trail(level - TRAIL_MAX)
 	if kind == Kind.SPIKE:
@@ -494,6 +506,32 @@ func _add_item(level: int, kind: int, x: int) -> void:
 
 func gem_y(id: int) -> int:
 	return level_y(id / 2) - (GEM_UP if id % 2 == 0 else 0) - BODY_H / 2
+
+
+## 這顆寶石值幾顆：只有寶石升級玩法、放在尖刺平台上的那顆是大顆
+func gem_value(id: int) -> int:
+	if table.build and id % 2 == 1 and plat_kind[plat_first[id / 2]] == Kind.SPIKE:
+		return SPIKE_GEM
+	return 1
+
+
+## 寶石升級玩法：這層的兩顆寶石。只用寶石自己的亂數流，而且每層固定抽五次，
+## 所以平台、怪物跟沒有寶石時一模一樣，調其中一個機率也不會動到另一顆的位置
+func _place_gems(level: int, l: int, r: int) -> void:
+	var rng: Rng = Rng.new(_run_seed, GEM_STREAM * 1000000 + level)
+	var on_roll: int = int(rng.next_u32() % 1000)
+	var on_at: int = int(rng.next_u32() % (maxi(r - l - GEM_EDGE * 2, 0) + 1))
+	var air_roll: int = int(rng.next_u32() % 1000)
+	var air_side: int = -1 if rng.next_u32() % 2 == 0 else 1
+	var air_at: int = AIR_GEM_NEAR + int(rng.next_u32() % (AIR_GEM_FAR - AIR_GEM_NEAR + 1))
+	if on_roll < table.get_plat_gem(level):
+		gem_x[level * 2 + 1] = l + GEM_EDGE + on_at
+	if air_roll < table.get_air_gem(level):
+		for side in [air_side, -air_side]:     # 抽到的那邊貼牆放不下就換另一邊，兩邊都放不下就不放
+			var x: int = l - air_at if side < 0 else r + air_at
+			if x >= PLAYER_HALF_W and x <= WORLD_W - PLAYER_HALF_W:
+				gem_x[level * 2] = x
+				break
 
 
 ## 下面 TRAIL_MAX 層都生好了，才決定第 k 層要不要排一條路線

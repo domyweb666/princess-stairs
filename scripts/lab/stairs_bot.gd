@@ -8,6 +8,7 @@ extends RefCounted
 const Rules := preload("res://scripts/rules/stairs_rules.gd")
 const Levels := preload("res://scripts/rules/stairs_levels.gd")
 const Rng := preload("res://scripts/rules/endless_rng.gd")
+const Pick := preload("res://scripts/lab/build_pick.gd")
 const K := Levels.Kind
 
 const SUB: int = 16
@@ -301,13 +302,21 @@ static func exit_x(lv: Levels, p: int, side: int) -> int:
 	return lv.plat_right[p] + Rules.SUPPORT_MARGIN + Rules.MOVE
 
 
-## 在複本上照計畫跑到落在更下面的平台；掉了命或沒往下走就回 null（不會拿命去換路）
+## 在複本上照計畫跑到落在更下面的平台；掉了命或沒往下走就回 null（不會拿命去換路）。
+## 寶石升級玩法：試跑到升級會停下來等選卡，拍數不會再動，所以幫複本隨便選一張再繼續
+## （以前是看到就停、當成走不通，結果會躲開吃得到寶石的路）。選到愛心補的那條命不算，照樣不准扣血。
+## 會吃寶石、踩怪、踩碎尖刺的走法在 build_bot.gd；這裡只保證原本的走法和找路檢查在這個玩法不會卡住
 static func try_plan(r: Rules, plan: PackedInt64Array) -> Rules:
 	var sim: Rules = r.clone()
 	var limit: int = sim.tick + TRY_TICKS
-	while sim.hp == r.hp and sim.on_level == r.on_level and sim.tick < limit:
+	var hp: int = r.hp
+	while sim.hp == hp and sim.on_level == r.on_level and sim.tick < limit:
+		if sim.choosing():
+			sim.choose(Pick.pick(sim, Pick.Policy.ANY))
+			hp = sim.hp
+			continue
 		sim.step(steer(sim, plan))
-	if sim.hp < r.hp or sim.on_level <= r.on_level:
+	if sim.hp < hp or sim.on_level <= r.on_level:
 		return null
 	return sim
 

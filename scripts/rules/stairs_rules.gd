@@ -6,6 +6,7 @@ extends RefCounted
 
 const Levels := preload("res://scripts/rules/stairs_levels.gd")
 const Table := preload("res://scripts/rules/stairs_table.gd")
+const Rng := preload("res://scripts/rules/endless_rng.gd")
 const K := Levels.Kind
 
 enum Action { NONE, LEFT, RIGHT }
@@ -94,6 +95,101 @@ const GEMS_MORE: int = 2                      # 寶石加倍：每級讓一隻�
 const SAVE_EVERY: int = 3                     # 護盾：每到第幾個休息層補一次（選到護盾那次一定補）
 const GIFT_GEMS: int = 5
 
+# 寶石升級玩法（table.build）：捲動照原本玩法。吃寶石存經驗，滿了升一級、停下來三選一拿能力
+# （choosing()、offers_now()、choose()）。頭上的大嘴一直追著咬，能力分三派，是三種對付牠的方法：
+# 餵食（踩小怪餵牠）、扎嘴（踩碎尖刺扎牠）、魔法（吃寶石凍住牠）。每派一個起手（LUNCH、SHARD、ICE）、
+# 兩個加強，最多 SKILL_MAX 級；一派三個都拿到就集滿（full）。兩派的起手都有了，會出合體卡
+# （SPIKY、FEAST、BRITTLE，只有 1 級）。HEART、GIFT 不是能力：少了血才會出的補血卡、候選不夠三張時補上的寶石袋。
+# 規格、事件、畫面要讀的欄位都在 docs/流派設計.md
+enum Skill { LUNCH, MUNCH, BURP, SHARD, CROWN, TOOTH, ICE, PULL, HASTE, SPIKY, FEAST, BRITTLE, HEART, GIFT }
+enum Flow { FEED, STAB, MAGIC }              # 餵食、扎嘴、魔法
+enum Why { NONE, CHEW, CHOKE, SLEEP, ICE, HURT }   # 大嘴為什麼停住：在嚼、噎到、睡著、凍住、被扎痛
+enum Fly { MOB, SPIKED, SHARD }              # 正在飛進大嘴的是什麼：小怪、插著刺的小怪、尖刺碎片
+enum Soft { NONE, GUM, CROWN }               # 被咬但不扣血的原因：牠沒牙、頭上戴著刺刺皇冠
+const SKILL_COUNT: int = 12                   # 有等級的能力幾個（Skill 的前十二個，含合體）
+const BASE_COUNT: int = 9                     # 屬於三派的能力幾個（前九個，每三個一派，每派第一個是起手）
+const SKILL_MAX: int = 2                      # 三派的能力最多幾級。合體卡只有 1 級，問 max_level(id)
+const FLOW_SIZE: int = 3
+const COMBO_OF: Dictionary = {                # 合體卡 -> 要先有哪兩個起手
+	Skill.SPIKY: [Skill.LUNCH, Skill.SHARD], Skill.FEAST: [Skill.LUNCH, Skill.ICE], Skill.BRITTLE: [Skill.SHARD, Skill.ICE]}
+const PICK_STREAM: int = 16                   # 抽三張卡的亂數流（11 到 15 是樓層生成在用）
+const ROLL_STREAM: int = 17                   # 寶石雨、牙齒掉在哪的亂數流：第幾次抽就是第幾號，跟樓層、怪物、抽卡無關
+const XP_FIRST: int = 8                       # 升第 2 級要吃幾顆
+const XP_STEP: int = 5                        # 之後每一級多幾顆
+const WEIGHT_MATE: int = 5                    # 抽卡權重，沒拿過的：手上已經有的那一派的加強
+const WEIGHT_STARTER: int = 4                 # 別派的起手
+const WEIGHT_COMBO: int = 3                   # 合體卡
+const WEIGHT_UP: int = 2                      # 沒拿過的不夠三張才輪到：同一招升 2 級
+const WEIGHT_HEART: int = 3                   # 沒拿過的不夠三張才輪到：愛心
+const HEARTS_MAX: int = 2                     # 一局最多補幾次血
+const GIFT_BAG: int = 10                      # 寶石袋給幾顆（只加換衣服的寶石，不加經驗）
+const MOB_DROP: int = 1                       # 踩死一隻小怪掉幾顆，沒有能力也掉
+const CRUSH_DROP: int = 1                     # 踩碎一塊尖刺掉幾顆
+const BUILD_HIT_W: int = 36 * SUB             # 從上面踩小怪的範圍（別的玩法是 32 px）
+const BUILD_BOUNCE: int = -112                # 踩完彈高約 49 px
+# 大嘴往上退：ceil_y = camera_y - up，退開之後自己慢慢追回來
+const UP_MAX: int = 150 * SUB
+const UP_DECAY: int = 9                       # 每拍追回多少，每深 UP_DECAY_FLOORS 樓再多 1
+const UP_DECAY_FLOORS: int = 25
+# 停住的額度：一拍 100 點。停住時用掉，沒停的時候慢慢補，越深補得越慢；用完大嘴不上當（bored）
+const STAM_TICK: int = 100
+const STAM_MAX: int = 240 * STAM_TICK
+const STAM_BACK: PackedInt64Array = [0, 24, 120, 18, 260, 9, 400, 4]   # [樓層, 每拍補幾點, ...]，中間直線補
+const STOP_MIN: int = 8                       # 額度剩不到這麼多拍就不上當
+# 下面每個陣列的第 0 格是「沒有這個能力」，第 1、2 格是 1、2 級
+# 餵食
+const FLY_MOB_TICKS: int = 24                 # 小怪飛進嘴裡要幾拍
+const LUNCH_TICKS: PackedInt64Array = [0, 60, 80]      # 小怪便當：吃一隻停住幾拍
+const EAT_GAP: int = 90                       # 上一隻吃下去這麼多拍內，再餵都算連著餵
+const MUNCH_GEMS: PackedInt64Array = [0, 2, 3]         # 吃個不停：連著餵的時候吐幾顆寶石
+const MUNCH_TICKS: int = 24                   # 吃個不停：連著餵多嚼幾拍（加在剩下的後面）
+const BURP_EVERY: PackedInt64Array = [0, 4, 3]         # 打嗝：餵幾隻打一次
+const BURP_BACK: int = 150                    # 打嗝退多少 px
+const SLEEP_EVERY: int = 7                    # 餵食集滿：再餵幾隻睡著一次
+const SLEEP_TICKS: int = 200
+const SLEEP_LEAST: int = 130                  # 額度不夠也至少睡這麼久
+const SLEEP_GEMS: int = 6                     # 睡著時從嘴裡掉幾顆
+# 扎嘴
+const FLY_SHARD_TICKS: int = 16               # 碎片飛進嘴裡要幾拍
+const CRUSH_CAP: PackedInt64Array = [0, 1, 2]          # 尖刺回敬：最多存幾次
+const CRUSH_FLOORS: PackedInt64Array = [0, 7, 5]       # 尖刺回敬：沒存滿時每下幾樓補 1 次
+const STAB_BACK: PackedInt64Array = [75, 75, 95]       # 碎片扎到：退多少 px
+const STAB_TICKS: int = 30                    # 碎片扎到：痛得停住幾拍
+const CROWN_EVERY: int = 2                    # 刺刺皇冠：踩碎幾塊尖刺補一頂，最多疊到能力的級數
+const CROWN_BACK: int = 110                   # 皇冠擋一次咬：退多少 px
+const SOFT_INVULN: int = 40                   # 被咬不扣血之後無敵幾拍
+const TEETH_MAX: int = 14                     # 牙齒：扎一次掉一顆，慢慢長回來。沒集滿只影響畫面
+const TEETH_MIN: int = 3
+const TEETH_EVERY: int = 240                  # 幾拍長回一顆
+const TEETH_REGROW: int = 6                   # 沒牙的時間過了，先長出幾顆
+const TOOTH_HALF: PackedInt64Array = [0, 42 * SUB, 58 * SUB]   # 牙齒平台：半寬
+const TOOTH_LIFE: PackedInt64Array = [0, 300, 420]     # 牙齒平台：卡住之後待幾拍
+const TOOTH_SPREAD: int = 120                 # 牙齒掉在人左右幾 px 內
+const TOOTH_FALL: int = 14 * SUB              # 掉下來每拍多快
+const TOOTH_HIT_W: int = 48 * SUB             # 掉下來砸得到的小怪：橫向、直向離多近
+const TOOTH_HIT_H: int = 30 * SUB
+const GUM_TICKS: int = 360                    # 扎嘴集滿：牙齒掉光幾拍，咬到不痛
+const GUM_MORE: int = 60                      # 沒牙的時候再扎一次多幾拍，最多到 GUM_TICKS
+const GUM_BITE: int = 150                     # 沒牙的時候咬一口，牙齒早這麼多拍長回來
+# 魔法。魔力一顆寶石算 2 份，才放得下「算一半」
+const MANA_GEM: int = 2
+const MANA_NEED: PackedInt64Array = [5, 4, 3]          # 放一次冰凍要幾顆寶石（看急急魔力幾級）
+const ICE_TICKS: PackedInt64Array = [0, 85, 110]       # 冰凍魔法：凍住幾拍
+const ICE_LEAST: int = 40                     # 額度不夠也至少凍這麼久
+const ICE_STAM: int = 45                      # 額度剩不到這麼多拍就先不放，魔力留著
+const ICE_CHEW: int = 25                      # 凍住的時候餵牠：多停幾拍
+const PULL_EVERY: int = 25                    # 寶石飛來：凍住時每幾拍飛來一顆
+# 合體
+const SPIKY_TICKS: int = 95                   # 刺刺便當：噎住幾拍
+const SPIKY_BACK: int = 50
+const FLY_SPIKED_TICKS: int = 34
+const FEAST_MOBS: int = 3                     # 冰鎮大餐：凍住時餵一隻算幾隻
+# 掉下來的寶石（吐出來的、睡著掉的、冰炸出來的）：真的往下掉，停在平台上，碰到才吃得到
+const LOOSE_MAX: int = 50
+const LOOSE_G: int = 5
+const LOOSE_VY: int = 130
+const LOOSE_WAIT: int = 12                    # 剛噴出來這幾拍還不能吃
+
 var levels: Levels
 var tick: int = 0
 var camera_y: int = 0
@@ -145,6 +241,36 @@ var smashes: int = 0
 var freeze_left: int = 0
 var smashed: Dictionary = {}            # 平台編號 -> true
 var gem_taken: Dictionary = {}          # 寶石編號 -> true
+var build: bool = false                 # 寶石升級玩法
+var skills: PackedInt64Array = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]   # 每個能力幾級，順序照 Skill 的前十二個
+var full: Array[bool] = [false, false, false]   # 這一派集滿了沒，順序照 Flow
+var xp: int = 0                         # 這一級已經吃到幾顆
+var level: int = 1
+var picks_due: int = 0                  # 升級了、還沒選的卡有幾次；大於 0 整局停住等 choose()
+var picks_made: int = 0                 # 已經選過幾次
+var hearts: int = 0                     # 這局補過幾次血
+var crush_from: int = 0                 # 尖刺回敬從第幾樓開始等補充（存滿的時候不算，用掉才開始數）。剩幾次在 crush_left
+var hold_left: int = 0                  # 大嘴還要停幾拍；停住的時候畫面不捲
+var hold_why: int = Why.NONE            # 為什麼停住
+var stam: int = STAM_MAX                # 還能讓牠停多久的額度
+var held: int = 0                       # 這局總共停了幾拍，量手感用
+var up: int = 0                         # 大嘴往上退開多遠（小單位）
+var fly: Array = []                     # 正在飛進大嘴的東西：{kind: Fly, mob: 哪種怪, x, y: 從哪裡起飛, sx, sy: 插上去的刺從哪來, t: 飛了幾拍, total: 幾拍會到}
+var loose: Array = []                   # 掉下來、還沒被吃的寶石：{x, y: 中心, vy, t: 幾拍了, on: 停在第幾塊平台，-1 是還在掉}
+var extra: Array = []                   # 牙齒平台：{id, x: 中心, half: 半寬, y: 頂面, at: 掉到哪了, drop: 還在掉, life: 還剩幾拍}
+var on_tooth: int = -1                  # 站在哪一塊牙齒平台上（它的 id，-1 = 沒有）。這時候 on_plat 是 -1，on_level 不變
+var tooth_id: int = 0                   # 上一塊牙齒平台的 id
+var fed: int = 0                        # 這局餵了幾隻
+var eat_chain: int = 0                  # 連著餵第幾隻
+var last_fed: int = -EAT_GAP            # 上一隻是第幾拍吃的
+var burp_n: int = 0                     # 離上次打嗝餵了幾隻
+var stuffed: int = 0                    # 餵食集滿：離上次睡著餵了幾隻
+var crown: int = 0                      # 頭上幾頂刺刺皇冠
+var crown_n: int = 0                    # 離上次補皇冠踩碎幾塊尖刺
+var teeth: int = TEETH_MAX              # 大嘴剩幾顆牙（給畫面看；咬到痛不痛看 gum_left）
+var gum_left: int = 0                   # 還要幾拍牙齒才長回來；大於 0 被咬不扣血
+var mana: int = 0                       # 魔力，一顆寶石 MANA_GEM 份，滿的時候是 mana_need()
+var rolls: int = 0                      # ROLL_STREAM 抽過幾次
 var side_plat: int = -1                 # 這一拍身體側面被哪塊平台擋住（-1 = 沒有），量手感用
 var events: Array = []                  # 這一拍發生的事，給畫面做特效；模擬不用看
 
@@ -164,6 +290,7 @@ func _init(shared_levels: Levels, start_level: int = 0) -> void:
 	feet = levels.level_y(start_level)
 	dive = levels.table.dive
 	stomp = levels.table.stomp
+	build = levels.table.build
 	full_hp = levels.table.lives
 	hp = full_hp
 	ceil_y = camera_y
@@ -230,6 +357,42 @@ func clone() -> RefCounted:
 		c.crush_left = crush_left
 		c.saves_left = saves_left
 		c.soft = soft
+	if build:
+		c.gems = gems
+		c.smashes = smashes
+		c.freeze_left = freeze_left
+		c.smashed = smashed.duplicate()
+		c.gem_taken = gem_taken.duplicate()
+		c.crush_left = crush_left
+		c.skills = skills.duplicate()
+		c.full = full.duplicate()
+		c.xp = xp
+		c.level = level
+		c.picks_due = picks_due
+		c.picks_made = picks_made
+		c.hearts = hearts
+		c.crush_from = crush_from
+		c.hold_left = hold_left
+		c.hold_why = hold_why
+		c.stam = stam
+		c.held = held
+		c.up = up
+		c.fly = fly.duplicate(true)
+		c.loose = loose.duplicate(true)
+		c.extra = extra.duplicate(true)
+		c.on_tooth = on_tooth
+		c.tooth_id = tooth_id
+		c.fed = fed
+		c.eat_chain = eat_chain
+		c.last_fed = last_fed
+		c.burp_n = burp_n
+		c.stuffed = stuffed
+		c.crown = crown
+		c.crown_n = crown_n
+		c.teeth = teeth
+		c.gum_left = gum_left
+		c.mana = mana
+		c.rolls = rolls
 	return c
 
 
@@ -246,9 +409,13 @@ func floor_count() -> int:
 
 ## 狀態指紋：比兩局是不是一模一樣
 func state_hash() -> int:
-	var extra: Array = [pot, best_pot, big_strings, Array(powers), crush_left, saves_left, soft, glow_left] if stomp else []
+	var more: Array = [pot, best_pot, big_strings, Array(powers), crush_left, saves_left, soft, glow_left] if stomp else []
+	if build:                             # 只有寶石升級玩法多這些欄位，其他玩法的指紋跟以前一樣
+		more = [Array(skills), full, xp, level, picks_due, picks_made, hearts, crush_left, crush_from, smashes, freeze_left, gem_taken.size(),
+			smashed.size(), hold_left, hold_why, stam, held, up, on_tooth, tooth_id, rolls, fed, eat_chain, last_fed, burp_n, stuffed,
+			crown, crown_n, teeth, gum_left, mana, fly, loose, extra]
 	return hash([tick, camera_y, cam_acc, x, feet, vy, on_plat, hp, invuln, death, levels.plat_left.size(),
-		kills, items_got, helmet, clock_left, boots_left, breather_left, knock_level, ceil_y, score, chain, fall_n, gems] + extra)
+		kills, items_got, helmet, clock_left, boots_left, breather_left, knock_level, ceil_y, score, chain, fall_n, gems] + more)
 
 
 func is_broken(p: int) -> bool:
@@ -268,6 +435,8 @@ func step(action: int) -> void:
 	events.clear()
 	if death != Death.NONE:
 		return
+	if choosing():                    # 等選卡：整局停住，不算拍數
+		return
 	if freeze_left > 0:
 		freeze_left -= 1
 		return
@@ -276,6 +445,10 @@ func step(action: int) -> void:
 		_chase()
 	else:
 		_scroll()
+	if build:
+		_move_teeth()
+		_move_fly()
+		_move_loose()
 	if knock_level >= 0:
 		_knock_down()             # 這段路不能操作、碰到什麼都沒事；無敵和慢捲動落地後才開始倒數
 		return
@@ -285,11 +458,17 @@ func step(action: int) -> void:
 	_take_items()
 	if dive:
 		_take_gems()
+	elif build:
+		_grab_gems()
 	_touch_mobs(old_feet)
 	_ceiling()
 	_stand_on_spike()
 	if stomp and on_plat >= 0 and chain > 0:      # 放在受傷判定後面：踩到尖刺就領不到
 		_bank()
+	if build:
+		_refill_crush()
+		_tick_teeth()
+		_tick_magic()
 	_count_down()
 	if feet - BODY_H > camera_y + PLAY_H:
 		_fall_out()
@@ -318,6 +497,10 @@ func _count_down() -> void:
 ## 無敵時間一過還賴在尖刺上：再扣一次
 func _stand_on_spike() -> void:
 	if on_plat >= 0 and levels.plat_kind[on_plat] == K.SPIKE and boots_left == 0:
+		if build and _can_crush():        # 無敵時落上來沒踩碎，無敵一過還站著：這時候才踩碎
+			_crush(on_plat)
+			on_plat = -1
+			return
 		_hurt(Death.SPIKE)
 
 
@@ -350,6 +533,12 @@ func _safe_level(depth: int) -> int:
 			return k
 		if spare < 0 and levels.plat_kind[p] != K.SPIKE and not is_broken(p):
 			spare = k
+	if spare < 0 and build:
+		# 寶石升級玩法的尖刺會被踩碎：連能站的都找不到時，至少挑一塊還在的（尖刺也行，放回來有無敵時間走開），
+		# 不要放在已經碎掉的平台上，不然一放回來就直接再掉出去、連扣兩條命
+		for k in range(first, first + 6):
+			if not is_broken(levels.plat_first[k]):
+				return k
 	return maxi(spare, first)
 
 
@@ -398,7 +587,10 @@ func _touch_mobs(old_feet: int) -> void:
 		if feet <= bottom - h or feet - BODY_H + HEAD_SLACK >= bottom:
 			continue
 		var from_above: bool = feet > old_feet and old_feet <= bottom - h / 2
-		if absi(x - levels.mob_x(k, tick)) > (STRING_HIT_W + powers[Power.WIDE] * WIDE_STEP if stomp and from_above else MOB_HIT_W):
+		var reach: int = STRING_HIT_W + powers[Power.WIDE] * WIDE_STEP if stomp and from_above else MOB_HIT_W
+		if build and from_above:
+			reach = BUILD_HIT_W
+		if absi(x - levels.mob_x(k, tick)) > reach:
 			continue
 		if from_above or boots_left > 0:
 			mob_dead[k] = tick
@@ -417,9 +609,12 @@ func _touch_mobs(old_feet: int) -> void:
 					_add_chain()
 					continue
 				fall_n = 0
+			elif build:
+				_mob_loot(k)
 			if from_above:
 				on_plat = -1
-				vy = _bounce_vy() if stomp else STOMP_VY
+				on_tooth = -1
+				vy = _bounce_vy() if stomp else BUILD_BOUNCE if build else STOMP_VY
 				feet = bottom - h
 		else:
 			_hurt(Death.MOB)
@@ -502,9 +697,9 @@ func resting() -> bool:
 ## 休息層 k 由左到右三塊平台上的能力。只看 seed 和手上的能力，所以遠遠就看得到、不會變；拿過之後就別再問
 func offers(k: int) -> PackedInt64Array:
 	var out: PackedInt64Array = []
-	var full: bool = Array(powers).filter(func(v): return v > 0).size() >= POWER_KINDS
+	var packed: bool = Array(powers).filter(func(v): return v > 0).size() >= POWER_KINDS
 	for id in levels.power_order(k):
-		if powers[id] < POWER_MAX and out.size() < 3 and (powers[id] > 0 or not full):
+		if powers[id] < POWER_MAX and out.size() < 3 and (powers[id] > 0 or not packed):
 			out.append(id)
 	while out.size() < 3:
 		out.append(Power.GIFT)
@@ -614,6 +809,9 @@ func _take_gems() -> void:
 
 
 func _scroll() -> void:
+	if hold_left > 0:                 # 寶石升級玩法：大嘴停住，畫面也跟著不捲
+		_hold_tick()
+		return
 	var cam_level: int = maxi((camera_y + PLAY_H / 2 - Levels.FIRST_Y) / Levels.GAP_Y, 0)
 	var ticks_per_level: int = levels.table.get_level_ms(cam_level) * 60
 	var speed: int = 500 if clock_left > 0 else 1000
@@ -623,7 +821,10 @@ func _scroll() -> void:
 	var adv: int = cam_acc / ticks_per_level
 	cam_acc -= adv * ticks_per_level
 	camera_y += adv
-	ceil_y = camera_y
+	if build:
+		stam = mini(STAM_MAX, stam + Table.lerp_table(STAM_BACK, floor_count()))
+		up = maxi(up - UP_DECAY - floor_count() / UP_DECAY_FLOORS, 0)
+	ceil_y = camera_y - up
 	_ensure_generated()
 
 
@@ -649,13 +850,20 @@ func _move(action: int) -> void:
 		vy = 0
 		fall_n = 0
 		drop_n = 0
+	if on_tooth >= 0:
+		var o: Dictionary = tooth_at(on_tooth)
+		if o.is_empty() or absi(x - o.x) > o.half + SUPPORT_MARGIN:      # 走出去，或時間到牙齒不見了
+			if o.is_empty():
+				events.append(["tooth_gone", on_tooth])
+			on_tooth = -1
+			vy = 0
 
 
 ## 往下掉時身體碰到平台側面會被擋住，貼著邊滑下去，不會從尖刺中間穿過去。
 ## 剛離開的那塊不擋：平台常疊在正下方，走出去要能馬上往回鑽，不然會被迫貼著它垂直掉（多米 2026-12-19 抱怨過）
 ## 只擋「從外面進來」：被天花板推下去、從下面彈上來時本來就在平台範圍內，不管
 func _block_sides(old_x: int) -> void:
-	if on_plat >= 0 or x == old_x:
+	if on_plat >= 0 or on_tooth >= 0 or x == old_x:
 		return
 	var k: int = (feet - Levels.FIRST_Y) / Levels.GAP_Y
 	if feet <= Levels.FIRST_Y or k >= levels.generated_count() or k == on_level:
@@ -681,6 +889,8 @@ func _fall() -> void:
 	if on_plat >= 0:
 		feet = levels.level_y(on_level)
 		return
+	if on_tooth >= 0:
+		return
 	var rush: int = 0 if stomp else maxi(fall_n - GLOW_LAYERS, 0) * RUSH_GAIN
 	var pull: int = GRAVITY
 	if soft:
@@ -692,6 +902,8 @@ func _fall() -> void:
 	feet += vy
 	if vy <= 0:
 		return
+	if build and _land_on_tooth(old_feet):
+		return
 	var k: int = (feet - Levels.FIRST_Y) / Levels.GAP_Y
 	var ly: int = levels.level_y(k)
 	if k < 0 or k >= levels.generated_count() or old_feet >= ly or feet < ly:
@@ -699,7 +911,10 @@ func _fall() -> void:
 	var base: int = levels.plat_first[k]
 	for p in range(base, base + levels.plat_count[k]):
 		if not is_broken(p) and _supported(p):
-			if (glowing() or crush_left > 0) and levels.plat_kind[p] == K.SPIKE and boots_left == 0:
+			if build and levels.plat_kind[p] == K.SPIKE and _can_crush():
+				_crush(p)
+				return
+			if (glowing() or crush_left > 0 and not build) and levels.plat_kind[p] == K.SPIKE and boots_left == 0:
 				var strong: bool = glowing()       # 沒發光就用掉一次「踩碎尖刺」，不算這一串的隻數
 				if not strong:
 					crush_left -= 1
@@ -734,6 +949,7 @@ func _land(p: int, k: int, ly: int) -> void:
 	feet = ly
 	vy = 0
 	on_plat = p
+	on_tooth = -1
 	on_level = k
 	soft = false
 	events.append(["land", p])
@@ -758,15 +974,17 @@ func _land(p: int, k: int, ly: int) -> void:
 func _ceiling() -> void:
 	if feet - BODY_H >= ceil_y + CEIL_HIT:
 		return
+	var at: int = ceil_y                  # 皇冠會把大嘴頂開：人從被咬到的地方彈下去，不跟著嘴往上跳
 	var saved: bool = saves_left > 0 and invuln == 0
 	if saved:
 		saves_left -= 1
 		events.append(["save", saves_left, Death.CEILING])
-	else:
+	elif not build or not _soft_bite():
 		_hurt(Death.CEILING)
 	on_plat = -1
+	on_tooth = -1
 	soft = false
-	feet = ceil_y + CEIL_HIT + BODY_H + SUB * 2
+	feet = at + CEIL_HIT + BODY_H + SUB * 2
 	if hp <= 0:
 		return
 	knock_level = _safe_level(feet - camera_y + DIVE_KNOCK if dive else KNOCK_DEPTH)
@@ -818,3 +1036,617 @@ func _hurt(source: int) -> void:
 	breather_left = BREATHER_TICKS
 	last_hurt = source
 	events.append(["hurt", source])
+
+
+# ---------- 寶石升級玩法 ----------
+
+## 升級了、在等選卡：這時候 step() 不會動，要先呼叫 choose()
+func choosing() -> bool:
+	return build and picks_due > 0 and death == Death.NONE
+
+
+## 升下一級要吃幾顆
+func xp_need() -> int:
+	return XP_FIRST + XP_STEP * (level - 1)
+
+
+## 這個能力是哪一派的；合體卡、愛心、寶石袋不屬於哪一派，回傳 -1
+static func flow_of(id: int) -> int:
+	return id / FLOW_SIZE if id >= 0 and id < BASE_COUNT else -1
+
+
+static func is_combo(id: int) -> bool:
+	return COMBO_OF.has(id)
+
+
+## 這個能力最多幾級；愛心、寶石袋沒有等級，回傳 0
+static func max_level(id: int) -> int:
+	return SKILL_MAX if id < BASE_COUNT else 1 if id < SKILL_COUNT else 0
+
+
+## 這一派拿到幾個能力（0 到 3，不看等級）
+func flow_count(flow: int) -> int:
+	var n: int = 0
+	for i in FLOW_SIZE:
+		n += int(skills[flow * FLOW_SIZE + i] > 0)
+	return n
+
+
+## 合體卡可以拿了：兩個起手都有、這張還沒拿過
+func combo_ready(id: int) -> bool:
+	return skills[id] == 0 and skills[COMBO_OF[id][0]] > 0 and skills[COMBO_OF[id][1]] > 0
+
+
+## 現在這次升級的三張卡（Skill 代號）。只看 seed、選過幾次、手上的能力、血量和補過幾次血，不存亂數狀態，
+## 所以同一局重播、複本上試跑都會抽到一樣的。
+## 沒拿過的先出：手上最多的那一派還缺加強就一定有一張，合體條件到了一定有一張，剩下的從其他沒拿過的抽。
+## 沒拿過的不夠三張，才輪到升 2 級和愛心；再不夠用寶石袋補
+func offers_now() -> PackedInt64Array:
+	if picks_made == 0:               # 第一次固定三個起手，等於選一條路開局
+		return [Skill.LUNCH, Skill.SHARD, Skill.ICE]
+	var rng: Rng = Rng.new(levels.run_seed(), PICK_STREAM * 1000000 + picks_made)
+	var out: PackedInt64Array = []
+	var fresh: Array = []                 # [代號, 權重]
+	var again: Array = []
+	var lead: int = -1                    # 有起手、還沒集滿的派裡面拿最多的（一樣多就排前面的）
+	for flow in full.size():
+		if skills[flow * FLOW_SIZE] > 0 and flow_count(flow) < FLOW_SIZE and (lead < 0 or flow_count(flow) > flow_count(lead)):
+			lead = flow
+	var must: PackedInt64Array = []
+	var combos: PackedInt64Array = []
+	for id in SKILL_COUNT:
+		if is_combo(id):
+			if combo_ready(id):
+				combos.append(id)
+				fresh.append([id, WEIGHT_COMBO])
+		elif skills[id] > 0:
+			if skills[id] < SKILL_MAX:
+				again.append([id, WEIGHT_UP])
+		elif id % FLOW_SIZE == 0:
+			fresh.append([id, WEIGHT_STARTER])
+		elif skills[id - id % FLOW_SIZE] > 0:       # 加強要先有那一派的起手
+			fresh.append([id, WEIGHT_MATE])
+			if id / FLOW_SIZE == lead:
+				must.append(id)
+	if hp < full_hp and hearts < HEARTS_MAX:
+		again.append([Skill.HEART, WEIGHT_HEART])
+	for sure in [must, combos]:
+		if not sure.is_empty():
+			out.append(sure[rng.next_u32() % sure.size()])
+	fresh = fresh.filter(func(c): return not out.has(c[0]))
+	for pool in [fresh, again]:
+		while out.size() < 3 and not pool.is_empty():
+			var total: int = 0
+			for c in pool:
+				total += c[1]
+			var roll: int = int(rng.next_u32() % total)
+			var i: int = 0
+			while roll >= pool[i][1]:
+				roll -= pool[i][1]
+				i += 1
+			out.append(pool[i][0])
+			pool.remove_at(i)
+	for i in range(out.size() - 1, 0, -1):            # 洗牌：一定有的那兩張不要老是在左邊
+		var j: int = int(rng.next_u32() % (i + 1))
+		var keep: int = out[i]
+		out[i] = out[j]
+		out[j] = keep
+	while out.size() < 3:
+		out.append(Skill.GIFT)
+	return out
+
+
+## 選 offers_now() 的第 i 張（0 到 2）。不在選卡時呼叫沒有作用。
+## events 會換成這次選卡發生的事（skill、full，和集滿當場發生的 hold、tooth……），下一次 step() 清掉
+func choose(i: int) -> void:
+	if not choosing():
+		return
+	events.clear()
+	var id: int = offers_now()[clampi(i, 0, 2)]
+	picks_due -= 1
+	picks_made += 1
+	give(id)
+	while picks_due > 0 and _all_maxed():     # 剛剛那張把最後一個能力練滿，後面還欠的幾次就不用選了
+		picks_due -= 1
+		_auto_reward()
+
+
+## 拿到一張卡：選卡用，測試要帶著能力開局也用這個（合體卡不檢查條件）
+func give(id: int) -> void:
+	if id == Skill.GIFT:
+		gems += GIFT_BAG
+		events.append(["skill", id, 0])
+		return
+	if id == Skill.HEART:
+		hearts += 1
+		hp = mini(hp + 1, full_hp)
+		events.append(["skill", id, 0])
+		return
+	skills[id] = mini(skills[id] + 1, max_level(id))
+	events.append(["skill", id, skills[id]])
+	if id == Skill.SHARD:             # 拿到或升級都馬上補 1 次
+		crush_left = mini(crush_left + 1, CRUSH_CAP[skills[id]])
+		crush_from = floor_count()
+	if id == Skill.CROWN:
+		crown = mini(crown + 1, skills[id])
+	var flow: int = flow_of(id)
+	if flow < 0 or full[flow] or flow_count(flow) < FLOW_SIZE:
+		return
+	full[flow] = true
+	events.append(["full", flow])
+	match flow:
+		Flow.FEED:
+			_sleep()
+		Flow.STAB:
+			gum_left = GUM_TICKS
+			teeth = 0
+			events.append(["gums", gum_left])
+			for i in 3:
+				_drop_tooth((150 + 190 * i) * SUB)
+		Flow.MAGIC:
+			_cast()
+
+
+## 三派都 2 級、合體都拿了：升級沒有東西可以選
+func _all_maxed() -> bool:
+	for id in SKILL_COUNT:
+		if skills[id] < max_level(id):
+			return false
+	return true
+
+
+## 能力都練滿之後的升級：不停下來選卡，少了血直接補一條命（一樣算在 HEARTS_MAX 裡），不然給寶石袋
+func _auto_reward() -> void:
+	give(Skill.HEART if hp < full_hp and hearts < HEARTS_MAX else Skill.GIFT)
+
+
+## 入帳：換衣服的寶石和經驗一起加。這個玩法沒有「50 顆補一條命」
+func _gain(n: int) -> void:
+	gems += n
+	xp += n
+	while xp >= xp_need():
+		xp -= xp_need()
+		level += 1
+		events.append(["levelup", level])
+		if _all_maxed():
+			_auto_reward()
+		else:
+			picks_due += 1
+
+
+## 小怪或尖刺掉的寶石：直接入帳，不用去撿。at_x、at_y 是從哪裡掉出來的（世界座標），給畫面噴寶石用
+func _drop(n: int, at_x: int, at_y: int) -> void:
+	events.append(["drop", n, at_x, at_y])
+	_gain(n)
+
+
+func _touches(gx: int, gy: int) -> bool:
+	return absi(x - gx) <= ITEM_HIT_W and feet >= gy - ITEM_HIT_H and feet - BODY_H <= gy + ITEM_HIT_H
+
+
+## 身體碰到的寶石都吃掉：原本擺在那裡的、掉下來的
+func _grab_gems() -> void:
+	for k in _near_levels():
+		for id in [k * 2, k * 2 + 1]:
+			if levels.gem_x[id] >= 0 and not gem_taken.has(id) and _touches(levels.gem_x[id], levels.gem_y(id)):
+				_take_gem(id)
+	for i in range(loose.size() - 1, -1, -1):
+		var g: Dictionary = loose[i]
+		if g.t > LOOSE_WAIT and _touches(g.x, g.y):
+			loose.remove_at(i)
+			events.append(["scoop", g.x, g.y, 1])
+			_add_mana(1, false)
+			_gain(1)
+
+
+func _take_gem(id: int) -> void:
+	var n: int = levels.gem_value(id)
+	gem_taken[id] = true
+	events.append(["gem", id, n])
+	_add_mana(n, id % 2 == 0)
+	_gain(n)
+
+
+## 0 到 n - 1 抽一個。只看 seed 和這局抽過幾次
+func _roll(n: int) -> int:
+	rolls += 1
+	return int(Rng.new(levels.run_seed(), ROLL_STREAM * 1000000 + rolls).next_u32() % n)
+
+
+## 畫面裡（上下多一層）有哪幾層
+func _seen_levels() -> Array:
+	return range(maxi((camera_y - Levels.FIRST_Y) / Levels.GAP_Y, 0),
+		mini((camera_y + PLAY_H - Levels.FIRST_Y) / Levels.GAP_Y + 2, levels.generated_count()))
+
+
+func _on_screen(y: int) -> bool:
+	return y > camera_y and y < camera_y + PLAY_H - BODY_H
+
+
+func _alive(k: int) -> bool:
+	return levels.mob_kind[k] != Levels.Mob.NONE and not mob_dead.has(k)
+
+
+func _mob_mid(k: int) -> int:
+	return levels.mob_y[k] - (BAT_H if levels.mob_kind[k] == Levels.Mob.BAT else SLIME_H) / 2
+
+
+## 第 k 層的小怪死了：掉寶石；有小怪便當就飛進大嘴。冰炸死的不飛
+func _mob_loot(k: int, eaten: bool = true) -> void:
+	var mx: int = levels.mob_x(k, tick)
+	var my: int = _mob_mid(k)
+	_drop(MOB_DROP, mx, my)
+	if eaten and skills[Skill.LUNCH] > 0:
+		fly.append({"kind": Fly.MOB, "mob": levels.mob_kind[k], "x": mx, "y": my, "sx": mx, "sy": my, "t": 0, "total": FLY_MOB_TICKS})
+
+
+# ---------- 大嘴：停住、往上退、咬人 ----------
+
+## 讓大嘴停住 n 拍。more：加在剩下的後面，不然取比較長的。least：額度不夠也一定給的拍數。
+## 額度用完牠不上當，回傳 false
+func _stop(n: int, why: int, more: bool = false, least: int = 0) -> bool:
+	var to: int = mini(hold_left + n if more else n, maxi(stam / STAM_TICK, least))
+	if to < STOP_MIN:
+		events.append(["bored", why])
+		return false
+	hold_left = maxi(hold_left, to)
+	hold_why = why
+	events.append(["hold", hold_left, why])
+	return true
+
+
+func _hold_tick() -> void:
+	hold_left -= 1
+	held += 1
+	stam = maxi(0, stam - STAM_TICK)
+	if hold_left > 0:
+		return
+	var why: int = hold_why
+	hold_why = Why.NONE
+	events.append(["wake", why])
+	if why == Why.ICE and full[Flow.MAGIC]:
+		_shatter()
+
+
+## 大嘴往上退 px 像素
+func _back(px: int) -> void:
+	up = mini(UP_MAX, up + px * SUB)
+	ceil_y = camera_y - up
+	events.append(["back", px])
+
+
+func iced() -> bool:
+	return hold_left > 0 and hold_why == Why.ICE
+
+
+## 被咬到但不扣血：牠沒牙（扎嘴集滿），或頭上有刺刺皇冠
+func _soft_bite() -> bool:
+	if gum_left > 0:
+		gum_left = maxi(1, gum_left - GUM_BITE)      # 一直讓牠咬，牙齒會長得比較快
+		events.append(["soft", Soft.GUM])
+	elif crown > 0:
+		crown -= 1
+		events.append(["soft", Soft.CROWN])
+		_back(CROWN_BACK)
+		_pull_tooth()
+	else:
+		return false
+	invuln = maxi(invuln, SOFT_INVULN)
+	return true
+
+
+## 飛上去的東西到嘴裡了
+func _move_fly() -> void:
+	for f in fly:
+		f.t += 1
+		if f.t >= f.total:
+			if f.kind == Fly.SHARD:
+				_stab()
+			else:
+				_eat(f.kind == Fly.SPIKED)
+	if not fly.is_empty():
+		fly = fly.filter(func(f): return f.t < f.total)
+
+
+# ---------- 餵食 ----------
+
+func _eat(spiky: bool) -> void:
+	var ice: bool = iced()
+	var n: int = FEAST_MOBS if skills[Skill.FEAST] > 0 and ice else 1
+	eat_chain = eat_chain + 1 if hold_left > 0 or tick - last_fed < EAT_GAP else 1
+	last_fed = tick
+	fed += n
+	events.append(["eat", n, int(spiky), eat_chain])
+	if spiky:
+		_back(SPIKY_BACK)
+		_pull_tooth()
+	var why: int = Why.ICE if ice else Why.CHOKE if spiky else Why.CHEW
+	if skills[Skill.MUNCH] > 0 and eat_chain > 1:
+		events.append(["spit", MUNCH_GEMS[skills[Skill.MUNCH]]])
+		_rain(MUNCH_GEMS[skills[Skill.MUNCH]], clampi(x, 60 * SUB, Levels.WORLD_W - 60 * SUB), ceil_y + 20 * SUB, 150)
+		_stop(MUNCH_TICKS, why, true)
+	else:
+		_stop(ICE_CHEW if ice else SPIKY_TICKS if spiky else LUNCH_TICKS[maxi(skills[Skill.LUNCH], 1)], why, ice)
+	if skills[Skill.BURP] > 0:
+		burp_n += n
+		if burp_n >= BURP_EVERY[skills[Skill.BURP]]:
+			burp_n = 0
+			events.append(["burp", BURP_BACK])
+			_back(BURP_BACK)
+	if full[Flow.FEED]:
+		stuffed += n
+		if stuffed >= SLEEP_EVERY:
+			_sleep()
+
+
+## 吃撐睡著：停很久，畫面上的寶石全部鬆掉往下掉，嘴裡再掉幾顆
+func _sleep() -> void:
+	stuffed = 0
+	events.append(["sleep", SLEEP_GEMS])
+	_stop(SLEEP_TICKS, Why.SLEEP, false, SLEEP_LEAST)
+	for id in _seen_gems():
+		gem_taken[id] = true
+		loose.append({"x": levels.gem_x[id], "y": levels.gem_y(id), "vy": -60, "t": 0, "on": -1})
+	_rain(SLEEP_GEMS, Levels.WORLD_W / 2, ceil_y + 30 * SUB, 260)
+
+
+# ---------- 扎嘴 ----------
+
+## 現在落在尖刺上會不會踩碎。本來就不會受傷的時候（無敵中）不踩碎，也不用掉次數
+func _can_crush() -> bool:
+	return skills[Skill.SHARD] > 0 and invuln == 0 and (crush_left > 0 or free_crush())
+
+
+## 脆脆冰刺：凍住的時候踩碎尖刺不用次數
+func free_crush() -> bool:
+	return skills[Skill.BRITTLE] > 0 and iced()
+
+
+## 踩碎尖刺平台 p：不扣血，往上頓一下再繼續掉。碎片飛上去扎大嘴；有刺刺便當就改插在最近的小怪身上
+func _crush(p: int) -> void:
+	if not free_crush():
+		crush_left -= 1
+	smashed[p] = true
+	smashes += 1
+	vy = SMASH_VY
+	freeze_left = FREEZE_TICKS
+	events.append(["smash", p])
+	var at: int = clampi(x, levels.plat_left[p], levels.plat_right[p])
+	_drop(CRUSH_DROP, at, feet)
+	if skills[Skill.CROWN] > 0:
+		crown_n += 1
+		if crown_n >= CROWN_EVERY:
+			crown_n = 0
+			if crown < skills[Skill.CROWN]:
+				crown += 1
+				events.append(["crown", crown])
+	var k: int = _nearest_mob() if skills[Skill.SPIKY] > 0 else -1
+	if k < 0:
+		fly.append({"kind": Fly.SHARD, "mob": Levels.Mob.NONE, "x": at, "y": feet, "sx": at, "sy": feet, "t": 0, "total": FLY_SHARD_TICKS})
+		return
+	mob_dead[k] = tick
+	kills += 1
+	var mx: int = levels.mob_x(k, tick)
+	events.append(["spiked", k, at, feet])
+	fly.append({"kind": Fly.SPIKED, "mob": levels.mob_kind[k], "x": mx, "y": _mob_mid(k), "sx": at, "sy": feet, "t": 0, "total": FLY_SPIKED_TICKS})
+	_more_gum()
+
+
+## 畫面裡離人最近的活小怪在第幾層，沒有就 -1
+func _nearest_mob() -> int:
+	var best: int = -1
+	var best_d: int = 0
+	for k in _seen_levels():
+		if not _alive(k) or not _on_screen(_mob_mid(k)):
+			continue
+		var dx: int = levels.mob_x(k, tick) - x
+		var dy: int = _mob_mid(k) - feet
+		var d: int = dx * dx + dy * dy
+		if best < 0 or d < best_d:
+			best = k
+			best_d = d
+	return best
+
+
+## 碎片扎到嘴
+func _stab() -> void:
+	var px: int = STAB_BACK[skills[Skill.SHARD]]
+	events.append(["stab", px])
+	_back(px)
+	_stop(STAB_TICKS, Why.ICE if iced() else Why.HURT, iced())
+	_pull_tooth()
+	_more_gum()
+
+
+## 扎嘴集滿之後每扎一次，牙齒晚一點長回來；已經長回來的話又掉光
+func _more_gum() -> void:
+	if full[Flow.STAB]:
+		gum_left = mini(GUM_TICKS, gum_left + GUM_MORE)
+		teeth = 0
+
+
+## 掉一顆牙。有牙齒平台就卡在人下面那兩層中間，可以站
+func _pull_tooth() -> void:
+	if gum_left <= 0:
+		teeth = maxi(TEETH_MIN, teeth - 1)
+	events.append(["tooth", teeth])
+	if skills[Skill.TOOTH] > 0:
+		_drop_tooth(x + (_roll(TOOTH_SPREAD * 2 + 1) - TOOTH_SPREAD) * SUB)
+
+
+func _drop_tooth(at: int) -> void:
+	var lv: int = skills[Skill.TOOTH]
+	var half: int = TOOTH_HALF[lv]
+	var k: int = maxi((feet - Levels.FIRST_Y) / Levels.GAP_Y, on_level) + 1
+	tooth_id += 1
+	extra.append({"id": tooth_id, "x": clampi(at, half + 6 * SUB, Levels.WORLD_W - half - 6 * SUB), "half": half,
+		"y": levels.level_y(k) + Levels.GAP_Y / 2, "at": ceil_y, "drop": true, "life": TOOTH_LIFE[lv]})
+
+
+## 編號 id 的牙齒平台，沒有就回傳空的
+func tooth_at(id: int) -> Dictionary:
+	for o in extra:
+		if o.id == id:
+			return o
+	return {}
+
+
+func _move_teeth() -> void:
+	for o in extra:
+		if not o.drop:
+			o.life -= 1
+			continue
+		o.at += TOOTH_FALL
+		for k in _seen_levels():              # 掉下來順便砸小怪
+			if _alive(k) and absi(levels.mob_y[k] - o.at) < TOOTH_HIT_H and absi(levels.mob_x(k, tick) - o.x) < TOOTH_HIT_W:
+				mob_dead[k] = tick
+				kills += 1
+				events.append(["squash", k])
+				_mob_loot(k)
+		if o.at >= o.y:
+			o.at = o.y
+			o.drop = false
+			events.append(["lodge", o.id])
+	if not extra.is_empty():
+		extra = extra.filter(func(o): return o.life > 0 and o.y > camera_y)
+
+
+## 掉下來踩到卡住的牙齒：站上去。不算新的一層，on_level 不變
+func _land_on_tooth(old_feet: int) -> bool:
+	for o in extra:
+		if not o.drop and old_feet < o.y and feet >= o.y and absi(x - o.x) <= o.half + FOOT_HALF:
+			feet = o.y
+			vy = 0
+			on_tooth = o.id
+			events.append(["tooth_land", o.id])
+			return true
+	return false
+
+
+## 站得穩：在平台上，或在牙齒平台上
+func standing() -> bool:
+	return on_plat >= 0 or on_tooth >= 0
+
+
+## 尖刺回敬的次數：沒存滿時每下 CRUSH_FLOORS 樓補 1 次。存滿的時候不算樓層，不然用掉馬上又補回來
+func _refill_crush() -> void:
+	var lv: int = skills[Skill.SHARD]
+	if lv == 0:
+		return
+	var f: int = floor_count()
+	if crush_left >= CRUSH_CAP[lv]:
+		crush_from = f
+	elif f - crush_from >= CRUSH_FLOORS[lv]:
+		crush_left += 1
+		crush_from = f
+		events.append(["refill", crush_left])
+
+
+func _tick_teeth() -> void:
+	if gum_left > 0:
+		gum_left -= 1
+		if gum_left == 0:
+			teeth = TEETH_REGROW
+			events.append(["regrow", teeth])
+	elif teeth < TEETH_MAX and tick % TEETH_EVERY == 0:
+		teeth += 1
+
+
+# ---------- 魔法 ----------
+
+## 放一次冰凍要多少魔力（一顆寶石 MANA_GEM 份）
+func mana_need() -> int:
+	return MANA_NEED[skills[Skill.HASTE]] * MANA_GEM
+
+
+## 吃到寶石存魔力。凍住的時候不存；寶石飛來 2 級，凍住時算一半。急急魔力：空中的一顆算兩顆
+func _add_mana(n: int, air: bool) -> void:
+	if skills[Skill.ICE] == 0:
+		return
+	if not iced():
+		mana += n * MANA_GEM * (2 if air and skills[Skill.HASTE] > 0 else 1)
+	elif skills[Skill.PULL] > 1:
+		mana += n * MANA_GEM / 2
+	mana = mini(mana, mana_need())
+
+
+func _cast() -> void:
+	mana = 0
+	if _stop(ICE_TICKS[skills[Skill.ICE]], Why.ICE, false, ICE_LEAST):
+		events.append(["cast", hold_left])
+
+
+func _tick_magic() -> void:
+	if skills[Skill.ICE] > 0 and mana >= mana_need() and not iced() and stam >= ICE_STAM * STAM_TICK:
+		_cast()
+	if skills[Skill.PULL] == 0 or not iced() or tick % PULL_EVERY != 0:
+		return
+	var best: int = -1                    # 高度離人最近的那一顆飛過來，直接吃掉
+	for id in _seen_gems():
+		if best < 0 or absi(levels.gem_y(id) - feet) < absi(levels.gem_y(best) - feet):
+			best = id
+	if best >= 0:
+		events.append(["pull", best])
+		_take_gem(best)
+
+
+## 畫面上還沒吃的寶石編號
+func _seen_gems() -> PackedInt64Array:
+	var out: PackedInt64Array = []
+	for k in _seen_levels():
+		for id in [k * 2, k * 2 + 1]:
+			if levels.gem_x[id] >= 0 and not gem_taken.has(id) and _on_screen(levels.gem_y(id)):
+				out.append(id)
+	return out
+
+
+## 魔法集滿：冰融化的時候炸開，畫面上的小怪和尖刺全變成寶石。腳下踩著的那塊不炸
+func _shatter() -> void:
+	events.append(["shatter", floor_count()])
+	for k in _seen_levels():
+		if _alive(k) and _on_screen(levels.mob_y[k]):
+			mob_dead[k] = tick
+			kills += 1
+			events.append(["shatter_mob", k])
+			_rain(1, levels.mob_x(k, tick), levels.mob_y[k] - 20 * SUB, 20)
+			_mob_loot(k, false)
+		var p: int = levels.plat_first[k]
+		if levels.plat_kind[p] == K.SPIKE and not is_broken(p) and on_plat != p and _on_screen(levels.level_y(k)):
+			smashed[p] = true
+			smashes += 1
+			events.append(["shatter_spike", p])
+			_rain(2, levels.plat_center(p), levels.level_y(k) - 10 * SUB, 40)
+
+
+# ---------- 掉下來的寶石 ----------
+
+## 從 (at_x, at_y) 左右 spread 像素內噴 n 顆
+func _rain(n: int, at_x: int, at_y: int, spread: int) -> void:
+	for i in n:
+		if loose.size() >= LOOSE_MAX:
+			return
+		var gx: int = at_x + (_roll(spread * 2 + 1) - spread) * SUB
+		loose.append({"x": clampi(gx, Levels.PLAYER_HALF_W, Levels.WORLD_W - Levels.PLAYER_HALF_W), "y": at_y, "vy": -40 - _roll(60), "t": 0, "on": -1})
+
+
+func _move_loose() -> void:
+	if loose.is_empty():
+		return
+	for g in loose:
+		if g.on >= 0 and not is_broken(g.on):
+			continue
+		g.on = -1
+		g.t += 1
+		var old: int = g.y + BODY_H / 2             # 寶石的底，停住時跟平台頂面齊
+		g.vy = mini(g.vy + LOOSE_G, LOOSE_VY)
+		g.y += g.vy
+		var k: int = (g.y + BODY_H / 2 - Levels.FIRST_Y) / Levels.GAP_Y
+		if g.vy <= 0 or k < 0 or k >= levels.generated_count():
+			continue
+		var ly: int = levels.level_y(k)
+		var p: int = levels.plat_first[k]
+		if old < ly and g.y + BODY_H / 2 >= ly and not is_broken(p) and g.x >= levels.plat_left[p] and g.x <= levels.plat_right[p]:
+			g.y = ly - BODY_H / 2
+			g.on = p
+			g.t = maxi(g.t, LOOSE_WAIT + 1)
+	loose = loose.filter(func(g): return g.y < camera_y + PLAY_H and g.y > camera_y - 60 * SUB)

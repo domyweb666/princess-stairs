@@ -1,12 +1,15 @@
 extends "res://scripts/ui/pixel_page.gd"
 ## 結算頁。平常版：公主坐在地上冒星星，告訴你離紀錄還差幾樓。破紀錄版：金色大字、公主跳起來、灑紙片。
 ## 下半部是這局拿到的成就；沒有的話放「下一個成就」的進度。
+## 寶石升級的局（run.build）比的是樓層，下半部是這局拿了哪些能力、哪幾派集滿、升到幾級、賺幾顆寶石，再一張下一套衣服的目標卡；這個玩法還沒有成就，不放成就按鈕。
 ## 連續墜落、踩怪連擊的局（run.dive）比的是分數，下半部上面是成就卡或兩格精彩數字，下面是目標卡：
 ## 再幾顆寶石可以換下一套衣服，踩怪連擊另外有下一個成就。放得下就兩張，放不下就輪流。
 ## 動畫走完大約 2 秒，點畫面任何地方可以直接跳到最後；按鈕 0.4 秒後就能按。
 
 const Outfits := preload("res://scripts/outfits.gd")
 const PowerArt := preload("res://scripts/ui/power_art.gd")
+const SkillArt := preload("res://scripts/ui/skill_art.gd")
+const Rules := preload("res://scripts/rules/stairs_rules.gd")
 
 signal cue(sound: String)        # 該播哪個音效（main.gd 接去播）
 
@@ -30,6 +33,7 @@ var hero := {}
 var ad_h := 0.0                  # 最上面留給橫幅廣告的高度，0 是沒有
 var ground: Texture2D            # 城堡圖集，草地平台在左上角
 var power_tex := []
+var skill_tex := []
 var gem_tex: Texture2D
 var _cards_seen := 0
 var _counted := false
@@ -41,6 +45,7 @@ func setup_art(atlas: Texture2D) -> void:
 	gem_tex = load("res://assets/items/gem.png")
 	ground = atlas
 	power_tex = PowerArt.load_tex()
+	skill_tex = SkillArt.load_tex()
 
 
 ## 公主換衣服
@@ -143,10 +148,17 @@ func _draw() -> void:
 		else:
 			_draw_stomp_got(y + 654.0, goals.is_empty())
 		_draw_goals(goals, y + 654.0 + 48.0 + CARD_H + CARD_GAP, foot - 198.0 - 12.0)
+	elif _build():
+		_draw_build(y + 654.0)
+		_draw_goals(_goals(), y + 654.0 + 150.0, foot - 198.0 - 12.0)
 	else:
 		_draw_cards(y + 654.0, foot - 216.0)
 	_button("retry", Rect2(MARGIN, _snap(foot - 198.0), W - MARGIN * 2, 108), "再玩一次", true)
 	var half := (W - MARGIN * 2 - 18.0) / 2.0
+	if _build():                   # 這個玩法還沒有成就：衣櫃一顆占滿
+		buttons.erase("badges")
+		_button("outfits", Rect2(MARGIN, _snap(foot - 72.0), W - MARGIN * 2, 72), "衣櫃", false)
+		return
 	_button("outfits", Rect2(MARGIN, _snap(foot - 72.0), half, 72), "衣櫃", false)
 	_button("badges", Rect2(MARGIN + half + 18.0, _snap(foot - 72.0), half, 72), "成就 %d/%d" % [Ach.got_in(store, _mode()), Ach.of(_mode()).size()], false)
 
@@ -157,6 +169,10 @@ func _mode() -> String:
 
 func _dive() -> bool:
 	return run.get("dive", false)
+
+
+func _build() -> bool:
+	return run.get("build", false)
 
 
 ## 這一局拿來比紀錄的數字：連續墜落看分數，原本的玩法看樓層
@@ -209,6 +225,7 @@ func _draw_score(y: float) -> void:
 	if share >= 1.0:
 		_text(_gap_text(), W / 2, y + 183.0, C_GOLD if run.record else C_TEXT)
 	var foot_note := "第 %d 樓　撐了 %d 秒　踩死 %d" % [run.floor, run.seconds, run.kills] if _dive() \
+		else "撐了 %d 秒　踩死 %d" % [run.seconds, run.kills] if _build() \
 		else "撐了 %d 秒　踩死 %d　道具 %d" % [run.seconds, run.kills, run.items]
 	_text(foot_note, W / 2, y + 231.0, C_DIM)
 
@@ -316,6 +333,38 @@ func _draw_numbers(list: Array, y: float) -> void:
 		var px := 72 if text_w(s, 72) <= cell.x - 36.0 - text_w(list[i][0]) - 12.0 else 36
 		_text(list[i][0], r.position.x + 18.0, r.get_center().y - font.get_height(36) / 2.0, C_DIM, 36, -1)
 		_text(s, r.end.x - 18.0, r.get_center().y - font.get_height(px) / 2.0, C_TEXT, px, 1)
+
+
+## 寶石升級：這局拿了哪些能力（圖示加等級，集滿的那一派外面一圈金框）、每一派拿到幾個、升到幾級、賺幾顆寶石
+func _draw_build(y: float) -> void:
+	if t < COUNT_TO:
+		return
+	var skills: Array = run.skills
+	var full: Array = run.full
+	var have := range(skills.size()).filter(func(i): return skills[i] > 0)
+	if have.is_empty():
+		_text("這局還沒拿到能力", W / 2, y, C_DIM)
+	var step := 60.0 if have.size() <= 10 else 54.0        # 全部都拿到也要排得下一行
+	for i in have.size():
+		var id: int = have[i]
+		var flow := Rules.flow_of(id)
+		var cx := _snap(W / 2 + (i - (have.size() - 1) / 2.0) * step)
+		if flow >= 0 and full[flow]:
+			_box(Rect2(cx - 24.0, y - 9.0, 48, 48), C_GOLD)
+		_pic(skill_tex[id][0], Vector2(cx - 18.0, y - 3.0), PX)
+		if flow >= 0:
+			SkillArt.pips(self, Vector2(cx, _snap(y + 42.0)), Rules.max_level(id), skills[id], SkillArt.FLOW_COLS[flow])
+		else:
+			SkillArt.combo_pips(self, Vector2(cx, _snap(y + 42.0)), id)
+	for flow in full.size():
+		var n := range(Rules.FLOW_SIZE).filter(func(j): return skills[flow * Rules.FLOW_SIZE + j] > 0).size()
+		_text("%s 集滿" % SkillArt.FLOW_NAMES[flow] if full[flow] else "%s %d/%d" % [SkillArt.FLOW_NAMES[flow], n, Rules.FLOW_SIZE],
+			W / 2 + (flow - 1) * 204.0, y + 54.0, C_GOLD if full[flow] else SkillArt.FLOW_COLS[flow] if n > 0 else C_LOW)
+	# 最短的螢幕（1280 高）下面只剩一張目標卡的位置，所以等級和寶石寫成一行字，不用兩格大數字
+	_text("升到 Lv %d" % run.level, W / 2 - 150.0, y + 99.0)
+	var s := "賺到 %d 顆" % run.gems
+	_pic(gem_tex, Vector2(W / 2 + 150.0 - text_w(s) / 2.0 - 33.0, y + 105.0), PX)
+	_text(s, W / 2 + 150.0, y + 99.0)
 
 
 ## 踩怪連擊：這局拿到的能力，放在「這局的精彩」那行的位置

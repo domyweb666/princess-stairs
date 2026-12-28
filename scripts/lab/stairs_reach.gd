@@ -9,6 +9,7 @@ const Rules := preload("res://scripts/rules/stairs_rules.gd")
 const Levels := preload("res://scripts/rules/stairs_levels.gd")
 const Table := preload("res://scripts/rules/stairs_table.gd")
 const Bot := preload("res://scripts/lab/stairs_bot.gd")
+const Pick := preload("res://scripts/lab/build_pick.gd")
 
 const SUB: int = 16
 const WAITS := [15, 30, 50, 80]       # 也試「先站著等幾拍再走」
@@ -62,6 +63,9 @@ static func _expand(st: Rules, level: int, frontier: Dictionary) -> void:
 	var w: Rules = st.clone()
 	for n in WAITS:
 		while w.tick < st.tick + n and not w.is_over():
+			if w.choosing():                 # 寶石升級：等選卡時拍數不會動，幫它選一張再繼續
+				w.choose(Pick.pick(w, Pick.Policy.ANY))
+				continue
 			w.step(Rules.Action.NONE)
 		if w.is_over() or w.on_level != level or w.hp_lost > st.hp_lost:
 			return

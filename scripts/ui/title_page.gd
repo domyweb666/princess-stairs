@@ -1,8 +1,9 @@
 extends "res://scripts/ui/pixel_page.gd"
 ## 標題畫面：招牌直接疊在遊戲背景上，不寫說明。一隻手輪流按左右兩顆方向鍵，公主跟著往那邊走。
 ## 點方向鍵、點空白處都是開始遊戲；左上兩個圖示開關聲音、旁邊是衣櫃和存了幾顆寶石，最下面左邊換玩法、右邊進成就頁。
+## 寶石升級還沒有成就，選這個玩法時右邊不放成就按鈕。
 
-const MODE_NAME := {"classic": "原本", "dive": "連續墜落", "stomp": "踩怪連擊"}
+const MODE_NAME := {"build": "寶石升級", "classic": "原本", "dive": "連續墜落", "stomp": "踩怪連擊"}
 const PRESS := 0.9               # 一邊按多久
 const MOVE := 0.3                # 手移到另一邊多久
 const WALK := 60.0               # 公主離平台中心走多遠
@@ -67,7 +68,7 @@ func _draw() -> void:
 	var top_score: int = store.top()
 	if top_score > 0:
 		_shadow_text(str(top_score), W - MARGIN, top - 12.0, C_TEXT, 72, 1)
-		_shadow_text("最高紀錄" if store.mode == "classic" else "最高分", W - MARGIN, top + 63.0, C_TEXT, 36, 1)
+		_shadow_text("最高紀錄" if store.mode in ["classic", "build"] else "最高分", W - MARGIN, top + 63.0, C_TEXT, 36, 1)
 	var logo: Texture2D = pics.logo
 	_pic(logo, Vector2((W - logo.get_width() * PX) / 2.0, top + 165.0), PX)
 	var y := top + 165.0 + logo.get_height() * PX + 24.0
@@ -84,12 +85,15 @@ func _draw() -> void:
 		for i in 4:
 			draw_rect(Rect2(_snap(tip - dir * i * PX) - (PX if dir > 0 else 0.0), mode.get_center().y - 3.0 - i * PX, PX, 6 + i * 6), C_GOLD)
 	var bar := Rect2(mode.end.x + 18.0, mode.position.y, W - MARGIN - mode.end.x - 18.0, 84)
-	buttons["badges"] = bar
-	_box(bar)
-	_pic(pics.cup, bar.position + Vector2(18, 21), PX)
-	_text("成就 %d/%d" % [Ach.got_in(store, store.mode), Ach.of(store.mode).size()], bar.position.x + 69.0, bar.get_center().y - font.get_height(36) / 2.0, C_TEXT, 36, -1)
-	if Ach.unseen_in(store, store.mode):
-		draw_rect(Rect2(bar.end.x - 9.0, bar.position.y - 6.0, 15, 15), C_RED)
+	if store.mode == "build":      # 這個玩法還沒有成就：不放按鈕，免得點進去看到的是別的玩法那一頁
+		buttons.erase("badges")
+	else:
+		buttons["badges"] = bar
+		_box(bar)
+		_pic(pics.cup, bar.position + Vector2(18, 21), PX)
+		_text("成就 %d/%d" % [Ach.got_in(store, store.mode), Ach.of(store.mode).size()], bar.position.x + 69.0, bar.get_center().y - font.get_height(36) / 2.0, C_TEXT, 36, -1)
+		if Ach.unseen_in(store, store.mode):
+			draw_rect(Rect2(bar.end.x - 9.0, bar.position.y - 6.0, 15, 15), C_RED)
 	# 方向鍵和手：放在平台和成就按鈕中間
 	var room_top := stand_y + 48.0
 	var key_y := _snap(room_top + maxf(0.0, (bar.position.y - room_top - 219.0) / 2.0))
