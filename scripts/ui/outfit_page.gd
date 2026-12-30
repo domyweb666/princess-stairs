@@ -49,6 +49,8 @@ func current() -> Dictionary:
 
 ## 這套開局帶什麼能力
 func power_text() -> String:
+	if store.mode == "pure":          # 衣服只換外觀
+		return "每下一樓拿 1 顆寶石"
 	var p: int = current().power
 	if p == Outfits.NO_POWER:
 		return "不帶能力，三種都自己選"
@@ -126,7 +128,9 @@ func _draw_cell(i: int, at: Vector2) -> void:
 	_pic(tex, Vector2(r.position.x + 24.0, r.end.y - 24.0 - tex.get_height() * PX), PX)
 	var x := r.position.x + 120.0
 	var has: bool = store.owned.has(o.id)
-	if o.power >= 0:
+	if store.mode == "pure":
+		pass
+	elif o.power >= 0:
 		_pic(power_tex[o.power][0], Vector2(r.end.x - 51.0, r.position.y + 21.0), PX)
 	elif o.power == Outfits.ANY_POWER:
 		_text("?", r.end.x - 33.0, r.position.y + 21.0, C_GOLD)

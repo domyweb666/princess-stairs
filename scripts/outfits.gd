@@ -9,7 +9,7 @@ const Power := preload("res://scripts/rules/stairs_rules.gd").Power
 const NO_POWER := -1
 const ANY_POWER := -2           # 每局隨機一種
 const FIRST := "blue"
-const FLOOR_GEMS := 1           # 只有一條命的玩法（踩怪連擊）：結算時每下一樓另外給幾顆。一局才踩兩三隻，光靠怪物永遠換不到衣服
+const FLOOR_GEMS := 1           # 只有一條命的玩法（踩怪連擊）：結算時每下一樓另外給幾顆。一局才踩兩三隻，光靠怪物永遠換不到衣服。單純下樓梯沒有寶石可以吃，也是照樓層給
 const LIST := [
 	{"id": "blue", "name": "藍洋裝", "price": 0, "power": NO_POWER},
 	{"id": "frog", "name": "青蛙裝", "price": 60, "power": Power.WIDE},

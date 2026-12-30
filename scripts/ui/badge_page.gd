@@ -1,6 +1,6 @@
 extends "res://scripts/ui/pixel_page.gd"
 ## 成就頁：3 欄 5 列的徽章牆，點一個看條件和進度。沒拿到的是灰色剪影，新拿到的右上角有紅點。
-## 上面兩個分頁：原本玩法、踩怪連擊，打開時先看現在選的玩法。
+## 上面兩個分頁：原本玩法、踩怪連擊，打開時先看現在選的玩法。單純下樓梯只有自己一頁，不放分頁。
 
 const COLS := 3
 const CELL := Vector2(208, 141)
@@ -55,12 +55,15 @@ func _draw() -> void:
 	var spare := maxf(0.0, size.y - safe_top - 1184.0)
 	var y := _snap(safe_top + 48.0 + spare * 0.3)
 	_text("成就", W / 2, y, C_TEXT, 72)
-	for i in 2:
-		_draw_tab(TABS.keys()[i], Rect2(MARGIN + i * 318.0, y + 90.0, 306, TAB_H))
+	for which in TABS:
+		buttons.erase("tab_" + which)
+	if mode != "pure":
+		for i in 2:
+			_draw_tab(TABS.keys()[i], Rect2(MARGIN + i * 318.0, y + 90.0, 306, TAB_H))
 	var top := y + 168.0
 	for i in list.size():
 		_draw_cell(i, Vector2(MARGIN + (i % COLS) * CELL.x, top + (i / COLS) * CELL.y))
-	_draw_detail(top + CELL.y * 5 + 12.0)
+	_draw_detail(top + CELL.y * ceili(list.size() / float(COLS)) + 12.0)
 	var foot := size.y - 48.0 - spare * 0.3
 	_button("back", Rect2(MARGIN, _snap(foot - 78.0), W - MARGIN * 2, 78), "回去", false)
 
@@ -93,6 +96,6 @@ func _draw_detail(y: float) -> void:
 	if store.got.has(a.id):
 		_text("拿到了！", W / 2, y + 45.0, C_GOLD)
 	elif a.stat in Ach.COUNTED:
-		_text("目前 %d / %d" % [Ach.stats(store)[a.stat], a.goal], W / 2, y + 45.0, C_DIM)
+		_text("目前 %d / %d" % [Ach.stats(store, mode)[a.stat], a.goal], W / 2, y + 45.0, C_DIM)
 	else:
 		_text("還沒拿到", W / 2, y + 45.0, C_DIM)

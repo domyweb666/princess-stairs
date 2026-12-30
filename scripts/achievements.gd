@@ -3,6 +3,7 @@ extends RefCounted
 ## 加一個成就：LIST 加一行，stat 用 finish() 裡算的名字，再到 tools/art/draw_badges.py 加同名的徽章圖。
 ## 門檻是照模擬玩家的結果訂的，量法見 tools/lab/achievement_rates.gd。
 ## 有寫 "mode": "stomp" 的是踩怪連擊專用，另外算、另外一頁；沒寫的是原本玩法的。連續墜落沒有成就。
+## 單純下樓梯沒有怪物和道具，只用原本那頁裡做得到的那幾個（PURE），拿過的照算。
 
 const Rules := preload("res://scripts/rules/stairs_rules.gd")
 
@@ -44,6 +45,7 @@ const LIST := [
 	{"id": "s_all", "mode": "stomp", "name": "每種都要", "desc": "六種能力全部拿過", "tier": 2, "stat": "s_kinds", "goal": 6},
 	{"id": "s_lost", "mode": "stomp", "name": "太貪心了", "desc": "串到 3 隻，還沒落地就受傷", "tier": 1, "stat": "s_lost", "goal": 3},
 ]
+const PURE := ["floor10", "floor31", "floor75", "floor100", "floor150", "floor200", "early", "near", "total2000"]
 ## 會一局一局累積的，成就頁和「下一個成就」可以畫進度條
 const COUNTED := ["best", "total_kills", "total_floors", "s_floor", "s_kills", "s_kinds"]
 
@@ -76,19 +78,23 @@ func watch(rules: Rules) -> void:
 ## 回傳 {"floor", "old_best", "record", "kills", "items", "seconds", "death", "got": [剛拿到的成就 id]}
 func finish(rules: Rules, store: RefCounted) -> Dictionary:
 	var f: int = rules.floor_count()
-	var old_best: int = store.best
-	store.best = maxi(old_best, f)
+	var old_best: int = store.pure_best if rules.pure else store.best
+	if rules.pure:
+		store.pure_best = maxi(old_best, f)
+	else:
+		store.best = maxi(old_best, f)
 	store.totals.games += 1
 	store.totals.floors += f
 	store.totals.kills += rules.kills
-	var v := stats(store)
+	var mode := "pure" if rules.pure else "classic"
+	var v := stats(store, mode)
 	v.run_kills = rules.kills
 	v.geared = int(_geared)
 	v.after_helmet = f - _helmet_broke_at if _helmet_broke_at >= 0 else 0
 	v.bare_floor = f if rules.items_got == 0 else 0
 	v.early = int(_hurt_at >= 0 and _hurt_at < EARLY_FLOOR)
 	v.near = int(old_best >= NEAR_MIN_BEST and f <= old_best and old_best - f <= NEAR_FLOORS)
-	var got := _award(store, v, "classic")
+	var got := _award(store, v, mode)
 	return {"floor": f, "old_best": old_best, "record": f > old_best, "kills": rules.kills, "items": rules.items_got,
 		"seconds": rules.tick / 60, "death": rules.death, "got": got}
 
@@ -123,12 +129,14 @@ static func _award(store: RefCounted, v: Dictionary, mode: String) -> Array:
 	return got
 
 
-## 這個玩法看哪一頁成就：踩怪連擊有自己的，其他都看原本的
+## 這個玩法看哪一頁成就：踩怪連擊、單純下樓梯有自己的，其他都看原本的
 static func page(mode: String) -> String:
-	return "stomp" if mode == "stomp" else "classic"
+	return mode if mode in ["stomp", "pure"] else "classic"
 
 
 static func of(mode: String) -> Array:
+	if mode == "pure":
+		return LIST.filter(func(a): return a.id in PURE)
 	return LIST.filter(func(a): return a.get("mode", "classic") == page(mode))
 
 
@@ -140,11 +148,11 @@ static func unseen_in(store: RefCounted, mode: String) -> bool:
 	return of(mode).any(func(a): return store.unseen.has(a.id))
 
 
-static func stats(store: RefCounted) -> Dictionary:
+static func stats(store: RefCounted, mode: String = "classic") -> Dictionary:
 	var kinds := 0
 	for id in POWER_KINDS:
 		kinds += store.stomp.powers >> id & 1
-	return {"best": store.best, "total_kills": store.totals.kills, "total_floors": store.totals.floors,
+	return {"best": store.pure_best if mode == "pure" else store.best, "total_kills": store.totals.kills, "total_floors": store.totals.floors,
 		"s_floor": store.stomp.floor, "s_kills": store.stomp.kills, "s_kinds": kinds}
 
 
@@ -157,7 +165,7 @@ static func find(id: String) -> Dictionary:
 
 ## 還沒拿到、數得出進度的成就裡，完成比例最高的那個；都拿完了回傳空的
 static func next_goal(store: RefCounted, mode: String) -> Dictionary:
-	var v := stats(store)
+	var v := stats(store, mode)
 	var pick := {}
 	var top := -1.0
 	for a in of(mode):

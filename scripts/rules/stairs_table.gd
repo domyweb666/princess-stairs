@@ -6,6 +6,7 @@ const KIND_NAMES := ["normal", "spike", "left", "right", "fragile", "spring"]
 
 # 硬下限
 const FLOOR_LEVEL_MS: int = 300          # 一次常常掉兩三層，一層 300 ms 大約是每次落地有 0.6 到 0.9 秒看路、走位
+const PURE_LEVEL_MS: int = 200          # 單純下樓梯：沒有怪物，難度只靠速度，所以可以更快
 const FLOOR_PLAT_W: int = 120               # 規格：最窄 5 格、最寬 7 格
 const CEIL_PLAT_W: int = 168
 const CEIL_SPIKE_W: int = 312              # 尖刺最寬 13 格：整層 28 格，兩邊還有得閃
@@ -31,6 +32,7 @@ var gem_permille: PackedInt64Array = []      # 從這塊安全平台往下排一
 var build: bool = false                       # 寶石升級玩法（data/stairs_build.json）：捲動照原本玩法，平台上和旁邊放寶石，吃了升級選能力
 var plat_gem_permille: PackedInt64Array = []  # 寶石升級：這層平台上放一顆寶石的機率；沒寫就是 0
 var air_gem_permille: PackedInt64Array = []   # 寶石升級：這層平台旁邊的空中放一顆寶石的機率；沒寫就是 0
+var pure: bool = false                        # 單純下樓梯（data/stairs_pure.json）：規則跟原本玩法一樣，沒有怪物和道具，只有捲動越來越快
 var errors: PackedStringArray = []
 
 
@@ -53,9 +55,12 @@ func _read(d: Dictionary) -> void:
 	dive = d.get("dive", false) == true
 	stomp = dive and d.get("stomp", false) == true
 	build = d.get("build", false) == true
+	pure = d.get("pure", false) == true
+	if pure and (dive or build):
+		errors.append("pure 不能跟 dive、build 一起開")
 	if build and dive:
 		errors.append("build 和 dive 不能同時開")
-	level_ms = _read_curve(d, "level_ms", FLOOR_LEVEL_MS, 100000)
+	level_ms = _read_curve(d, "level_ms", PURE_LEVEL_MS if pure else FLOOR_LEVEL_MS, 100000)
 	plat_w_px = _read_curve(d, "plat_w_px", FLOOR_PLAT_W, CEIL_PLAT_W)
 	spike_w_px = _read_curve(d, "spike_w_px", FLOOR_PLAT_W, CEIL_SPIKE_W) if d.has("spike_w_px") else plat_w_px
 	bat_permille = _read_curve(d, "bat_permille", 0, 1000) if d.has("bat_permille") else PackedInt64Array([0, 0])

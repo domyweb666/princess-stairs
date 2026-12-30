@@ -269,7 +269,7 @@ func _ready() -> void:
 			auto_idle = true
 	if autotest or "--ads=off" in args:
 		ads_on = false
-	tables = {"build": Table.load_file("res://data/stairs_build.json"), "classic": Table.load_file("res://data/stairs.json"),
+	tables = {Store.PURE: Table.load_file("res://data/stairs_pure.json"), "build": Table.load_file("res://data/stairs_build.json"), "classic": Table.load_file("res://data/stairs.json"),
 		"dive": Table.load_file("res://data/stairs_dive.json"), "stomp": Table.load_file("res://data/stairs_stomp.json")}
 	audio = Audio.new()
 	add_child(audio)
@@ -401,7 +401,7 @@ func _place_ceiling() -> void:
 
 ## 算分數的玩法右上角有兩行字，提示要再低一點。寶石升級排在能力列、魔力條的下面
 func _place_pickup() -> void:
-	lbl_pickup.position = Vector2(0, _hud_bottom() + 6.0 if store.mode == "build" else _snap(ceiling_y + TILE * (4 if store.mode == "classic" else 6)))
+	lbl_pickup.position = Vector2(0, _hud_bottom() + 6.0 if store.mode == "build" else _snap(ceiling_y + TILE * (4 if store.mode in ["classic", Store.PURE] else 6)))
 	# 寶石升級集滿時大字和兩行說明一起出來：長螢幕上大字要再低一點才不會疊到
 	lbl_banner.position.y = maxf(H * 0.22, lbl_pickup.position.y + 99.0) if store.mode == "build" else H * 0.22
 
@@ -660,11 +660,17 @@ func _die() -> void:
 		_finish_build()
 	elif start_floor == 1:
 		result = ach.finish(rules, store)
+		if rules.pure:                  # 沒有寶石可以吃，照樓層給，衣服才換得到
+			result.gems = rules.floor_count() * Outfits.FLOOR_GEMS
+			store.earn(result.gems)
+			result.earned = result.gems
+			result.wallet = store.gems
+		result.pure = rules.pure
 		store.ad_rounds += 1
 		store.save()
 	else:              # 測試選樓：照樣看得到結算頁，但不算紀錄、不給成就
 		result = Ach.new().finish(rules, Store.new())
-		result.merge({"old_best": store.best, "record": false, "got": []}, true)
+		result.merge({"pure": rules.pure, "old_best": store.top(), "record": false, "got": []}, true)
 
 ## 連續墜落、踩怪連擊只記最高分，不算樓層紀錄。踩怪連擊有自己的一組成就
 func _finish_dive() -> void:
@@ -1416,7 +1422,9 @@ func _update_floor() -> void:
 		audio.music(THEMES[want].id)
 		audio.play("milestone")
 	elif floor_count / _milestone_every() > last_milestone:
-		_show_banner("%d 樓！" % (floor_count / _milestone_every() * _milestone_every()))
+		var mark := floor_count / _milestone_every() * _milestone_every()
+		var faster: bool = rules.pure and table.get_level_ms(mark) < table.get_level_ms(mark - 10)
+		_show_banner(("%d 樓！加速！" if faster else "%d 樓！") % mark)
 		if not rules.events.any(func(e): return e[0] == "power"):     # 剛好拿到能力：讓能力的聲音先講
 			audio.play("milestone")
 	last_milestone = floor_count / _milestone_every()

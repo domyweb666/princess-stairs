@@ -2,6 +2,7 @@ extends "res://scripts/ui/pixel_page.gd"
 ## 結算頁。平常版：公主坐在地上冒星星，告訴你離紀錄還差幾樓。破紀錄版：金色大字、公主跳起來、灑紙片。
 ## 下半部是這局拿到的成就；沒有的話放「下一個成就」的進度。
 ## 寶石升級的局（run.build）比的是樓層，下半部是這局拿了哪些能力、哪幾派集滿、升到幾級、賺幾顆寶石，再一張下一套衣服的目標卡；這個玩法還沒有成就，不放成就按鈕。
+## 單純下樓梯的局（run.pure）也比樓層，下半部是成就卡，加上下一套衣服、下一個成就兩張目標卡。
 ## 連續墜落、踩怪連擊的局（run.dive）比的是分數，下半部上面是成就卡或兩格精彩數字，下面是目標卡：
 ## 再幾顆寶石可以換下一套衣服，踩怪連擊另外有下一個成就。放得下就兩張，放不下就輪流。
 ## 動畫走完大約 2 秒，點畫面任何地方可以直接跳到最後；按鈕 0.4 秒後就能按。
@@ -151,6 +152,12 @@ func _draw() -> void:
 	elif _build():
 		_draw_build(y + 654.0)
 		_draw_goals(_goals(), y + 654.0 + 150.0, foot - 198.0 - 12.0)
+	elif run.get("pure", false):
+		var at := y + 654.0
+		if not run.got.is_empty():
+			_draw_stomp_got(at, false)
+			at += 48.0 + CARD_H + CARD_GAP
+		_draw_goals(_goals(), at, foot - 198.0 - 12.0)
 	else:
 		_draw_cards(y + 654.0, foot - 216.0)
 	_button("retry", Rect2(MARGIN, _snap(foot - 198.0), W - MARGIN * 2, 108), "再玩一次", true)
@@ -164,7 +171,7 @@ func _draw() -> void:
 
 
 func _mode() -> String:
-	return "stomp" if run.get("stomp", false) else "classic"
+	return "stomp" if run.get("stomp", false) else "pure" if run.get("pure", false) else "classic"
 
 
 func _dive() -> bool:
@@ -226,6 +233,7 @@ func _draw_score(y: float) -> void:
 		_text(_gap_text(), W / 2, y + 183.0, C_GOLD if run.record else C_TEXT)
 	var foot_note := "第 %d 樓　撐了 %d 秒　踩死 %d" % [run.floor, run.seconds, run.kills] if _dive() \
 		else "撐了 %d 秒　踩死 %d" % [run.seconds, run.kills] if _build() \
+		else "撐了 %d 秒" % run.seconds if run.get("pure", false) \
 		else "撐了 %d 秒　踩死 %d　道具 %d" % [run.seconds, run.kills, run.items]
 	_text(foot_note, W / 2, y + 231.0, C_DIM)
 
@@ -253,7 +261,7 @@ func _draw_highlights(y: float, all: bool) -> void:
 	_draw_numbers(list if all else list.slice(0, 2), y + 48.0)
 
 
-## 踩怪連擊拿到成就：一張卡（好幾個就輪流）。numbers：沒有目標卡要放，下面補一排精彩數字
+## 踩怪連擊、單純下樓梯拿到成就：一張卡（好幾個就輪流）。numbers：沒有目標卡要放，下面補一排精彩數字
 func _draw_stomp_got(y: float, numbers: bool) -> void:
 	var total: int = run.got.size()
 	_text("拿到成就！" if total == 1 else "拿到 %d 個成就！" % total, W / 2, y, C_GOLD)
@@ -274,8 +282,8 @@ func _goals() -> Array:
 	var o := Outfits.next(store.owned)
 	if not o.is_empty():
 		out.append(["outfit", o])
-	if run.get("stomp", false):
-		var a := Ach.next_goal(store, "stomp")
+	if _mode() != "classic":
+		var a := Ach.next_goal(store, _mode())
 		if not a.is_empty():
 			out.append(["badge", a])
 	return out
@@ -292,7 +300,7 @@ func _draw_goals(goals: Array, y: float, bottom: float) -> void:
 			_draw_outfit_goal(goals[i][1], at)
 		else:
 			var a: Dictionary = goals[i][1]
-			var now: int = Ach.stats(store)[a.stat]
+			var now: int = Ach.stats(store, _mode())[a.stat]
 			buttons["goal_badges"] = _goal_card(at, badge_tex[a.id + "_off"], a.name, "%d/%d" % [now, a.goal], C_DIM, a.desc, C_DIM, float(now) / a.goal)
 
 
